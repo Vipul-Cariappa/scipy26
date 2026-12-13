@@ -110,7 +110,16 @@ environment. CI publishes it to GitHub Pages on every push to `main`
 The deck is `dist/slides.html`: reveal.js, with the notebook's saved outputs and
 no live kernel. `jupyterlite/build-slides.sh` vendors reveal.js into the site
 rather than loading it from a CDN, so presenting does not depend on the network.
-Every cell carries `slideshow.slide_type: "slide"`.
+
+Structure: each `## Step N` header is a horizontal slide (right arrow moves
+between steps), and its code, output and follow-up prose are vertical subslides
+beneath it (down arrow). 13 slides, 27 subslides.
+
+Sizing lives in `jupyterlite/slides.css` -- nbconvert's defaults put code at
+19px against 40px prose, which is unreadable from the back of a room.
+`jupyterlite/slides-fit.js` scales down the handful of slides whose code cells
+are too long to fit at that size; both are inlined into the deck, so
+`slides.html` is a single self-contained file you can open from a USB stick.
 
 To present with a live kernel instead -- where the cppjit cells really run --
 use a local Jupyter server, where RISE works:
