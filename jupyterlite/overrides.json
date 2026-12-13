@@ -1,0 +1,18 @@
+{
+  "jupyterlab-rise:plugin": {
+    "theme": "simple",
+    "transition": "slide",
+    "scroll": true,
+    "controls": true,
+    "progress": true,
+    "slideNumber": true,
+    "start_slideshow_at": "selected",
+    "show_buttons_on_startup": true
+  },
+  "@jupyterlab/apputils-extension:themes": {
+    "theme": "JupyterLab Light"
+  },
+  "@jupyterlab/notebook-extension:tracker": {
+    "windowingMode": "none"
+  }
+}

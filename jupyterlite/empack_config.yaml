@@ -1,0 +1,70 @@
+# Which files of the emscripten-wasm32 environment are packed into the site.
+# Everything listed here is dropped, to keep the download the audience pays for
+# as small as possible. empack applies `default` to every package, plus the
+# per-package rules below.
+#
+# When cppjit is added to environment.yml, add a `cppjit:` entry here only if
+# its package ships things the browser does not need (headers, static libs);
+# the `default` rules below already drop lib/cmake, *.a and bin/.
+packages:
+  setuptools:
+    exclude_patterns:
+      - pattern: '**/_distutils_hack/**'
+      - pattern: '**/distutils-precedence.pth'
+      - pattern: '**/setuptools/**'
+      - pattern: '**/pkg_resources/_vendor/**'
+  numpy:
+    exclude_patterns:
+      - pattern: '**/*.pyx'
+      - pattern: '**/*.pyi'
+      - pattern: '**/*.pyc'
+      - pattern: '**/*.egg-info'
+  scipy:
+    exclude_patterns:
+      - pattern: '**/*.pyx'
+      - pattern: '**/*.pyi'
+      - pattern: '**/*.pyc'
+  # numba ships its own (large) test suite and a C API header tree; neither is
+  # imported at run time.
+  numba:
+    exclude_patterns:
+      - pattern: '**/numba/tests/**'
+      - pattern: '**/*.pyx'
+      - pattern: '**/*.pyi'
+      - pattern: '**/*.pyc'
+  llvmlite:
+    exclude_patterns:
+      - pattern: '**/llvmlite/tests/**'
+  widgetsnbextension:
+    exclude_patterns:
+      - pattern: '**'
+  python_abi:
+    exclude_patterns:
+      - pattern: '**'
+default:
+  exclude_patterns:
+    - pattern: bin/**
+    - pattern: '**/bin/**'
+    - pattern: tests/**
+    - pattern: '**/tests/**'
+    - pattern: '**/*.ini'
+    - pattern: '**/*.exe'
+    - pattern: '**/*.c'
+    # NB: *.h is deliberately NOT excluded -- a future cppjit package needs its
+    # headers at run time, because the interpreter parses them in the browser.
+    - pattern: '**/*.pxd'
+    - pattern: '**/*.pyx'
+    - pattern: '**/*.pyc'
+    - pattern: '**/*.typed'
+    - pattern: '**/*.egg-info'
+    - pattern: '**/site-packages/pip/_vendor/**'
+    - pattern: '**/idlelib/**'
+    - pattern: '**/ensurepip/**'
+    - pattern: Scripts/*
+    - pattern: share/jupyter/nbextensions/**
+    - pattern: share/jupyter/labextensions/**
+    - pattern: etc/jupyter/nbconfig/**
+    - pattern: '**/*.a'
+    - pattern: lib/cmake/**
+    - pattern: share/cmake/**
+    - pattern: '**/*.pc'

@@ -1,0 +1,38 @@
+# The in-browser (WebAssembly) environment for the JupyterLite site.
+#
+# This is NOT the environment you run the notebook in locally -- that one is the
+# `environment.yml` at the repository root. This file is read by
+# jupyterlite-xeus, which creates it with
+#   micromamba create --platform=emscripten-wasm32 ...
+# and packs it into `dist/` with empack. Everything here must therefore exist
+# for the `emscripten-wasm32` platform on emscripten-forge.
+#
+# Python is pinned to 3.13 because that is what the emscripten-forge builds of
+# xeus-python, numba and llvmlite target.
+#
+# >>> ADDING cppjit <<<
+# cppjit is not on emscripten-forge yet, so the cppjit cells of the talk will
+# fail in the browser. Once a cppjit package for emscripten-wasm32 exists,
+# adding it is a one-line change: add `- cppjit` to the "Talk dependencies"
+# list below (plus the channel that hosts it under `channels:` if it is not
+# emscripten-forge). Nothing else in this directory needs to change.
+name: xeus-python-wasm
+
+channels:
+  - https://prefix.dev/emscripten-forge-4x
+  - https://prefix.dev/conda-forge
+
+dependencies:
+  - python=3.13
+
+  # The kernel. xeus-python, not the Pyodide kernel: numba works under
+  # xeus-python's CPython-on-wasm, and the Pyodide kernel has no numba.
+  - xeus-python
+
+  # Talk dependencies.
+  - numpy
+  - scipy
+  - matplotlib
+  - numba
+  - llvmlite
+  # - cppjit   # <-- see the note at the top of this file
