@@ -1,0 +1,59 @@
+/* Presentation sizing for the nbconvert reveal.js deck.
+ *
+ * Reveal lays the deck out on a fixed 960x700 logical canvas and scales that
+ * to the viewport, so these are logical pixels: what matters is their ratio to
+ * each other, not the screen. Out of the box nbconvert renders prose at 40px
+ * and code at 19px -- code, the thing an audience actually has to read, ends
+ * up under half the size of the words around it. These bring it up. */
+
+:root {
+  --talk-code-size: 30px;
+  --talk-output-size: 27px;
+}
+
+/* Source cells and any other preformatted block. */
+.reveal pre,
+.reveal code,
+.reveal .highlight pre,
+.reveal .jp-InputArea pre,
+.reveal .jp-InputArea code {
+  font-size: var(--talk-code-size);
+  line-height: 1.3;
+}
+
+/* Printed output and tracebacks: slightly smaller than source, because the
+ * benchmark tables are wide and must not wrap. */
+.reveal .jp-OutputArea-output,
+.reveal .jp-OutputArea-output pre,
+.reveal .jp-RenderedText,
+.reveal .jp-RenderedText pre {
+  font-size: var(--talk-output-size);
+  line-height: 1.25;
+}
+
+/* The prompts ("[1]:") steal horizontal room from the code at this size. */
+.reveal .jp-InputPrompt,
+.reveal .jp-OutputPrompt {
+  display: none;
+}
+
+/* Tables (the step-by-step timing table on the title slide). */
+.reveal table {
+  font-size: 26px;
+}
+
+/* Slides that are still too tall are scaled down by slides-fit.js. Do NOT put
+ * a max-height or overflow on the section: `zoom` makes every length on the
+ * element zoomed too, so a 700px box becomes 417px at zoom 0.6 and the content
+ * overflows a smaller box than before. Let the section size to its content and
+ * let the fitter scale it. */
+.reveal .slides section {
+  overflow: visible;
+}
+
+/* Images (the attractor, the sweep, the chaos map) should use the room they
+ * have without pushing the slide over. */
+.reveal .jp-OutputArea-output img {
+  max-height: 520px;
+  width: auto;
+}

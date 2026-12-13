@@ -34,4 +34,25 @@ jupyter nbconvert --to slides \
 
 # nbconvert writes <output>.slides.html; the site links to slides.html.
 mv "$OUT/slides.slides.html" "$OUT/slides.html"
+
+# Inline the presentation sizing. Inlined rather than linked so the deck stays
+# a single self-contained file you can open from a USB stick.
+python3 - "$OUT/slides.html" "$REPO_ROOT/jupyterlite/slides.css" "$REPO_ROOT/jupyterlite/slides-fit.js" <<'PY'
+import sys
+html_path, css_path, js_path = sys.argv[1], sys.argv[2], sys.argv[3]
+html = open(html_path, encoding="utf-8").read()
+css = open(css_path, encoding="utf-8").read()
+js = open(js_path, encoding="utf-8").read()
+if "</head>" not in html or "</body>" not in html:
+    sys.exit("no </head> or </body> in the generated deck; nbconvert template changed?")
+html = html.replace(
+    "</head>",
+    '<style type="text/css">\n/* jupyterlite/slides.css */\n' + css + "</style>\n</head>", 1)
+html = html.replace(
+    "</body>",
+    '<script type="text/javascript">\n/* jupyterlite/slides-fit.js */\n' + js + "</script>\n</body>", 1)
+open(html_path, "w", encoding="utf-8").write(html)
+print("inlined slides.css and slides-fit.js")
+PY
+
 echo "wrote $OUT/slides.html"
