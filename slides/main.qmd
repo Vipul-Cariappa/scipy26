@@ -1,0 +1,700 @@
+---
+title: "cppjit: Accelerating Python using C++"
+subtitle: "Using C++ library from Python without bindings"
+author: ["Vipul Cariappa", "Aaron Jomy"]
+institute: ["FPLaunchpad, IIT Madras", "ROOT project, CERN"]
+date: 2026-12-20
+format:
+  revealjs:
+    theme: [default, custom.scss]
+    logo: images/footer-logos.png
+    syntax-highlighting: pygments
+    slide-number: true
+    footer: "cppjit: Accelerating Python using C++ | SciPy India"
+    code-line-numbers: true
+    highlight-style: github
+    center-title-slide: true
+    include-after-body: mermaid-fix.html
+    width: 1280
+    height: 760
+    transition: none
+title-slide-attributes:
+  data-background-image: images/title-logos.png
+  data-background-size: contain
+  data-background-position: center
+---
+
+## Outline
+
+- **The problem:** Python is easy to use language, where most of the scientific software is written. But Python does not offer the performance of C/C++.
+- **cppjit:** Helps you bind to any C/C++ code from Python without having to write any bindings code.
+- **Walk-through:** On using [Boost.Odeint](https://www.boost.org/doc/libs/release/libs/numeric/odeint/) from Python, measuring the performance improvements.
+- **Feature overview:** Exception handling, cross-inheritance and GPU programming with CUDA
+- How cppjit is used at **CERN** to support the **ROOT** data analysis framework.
+
+<!--
+- **The usual solution:** Write performance sensitive parts of the software in C/C++ and then using it in Python through bindings. Introducing maintenance overhead.
+-->
+
+::: {.callout-note appearance="minimal"}
+Slides and a live notebook: **TBD-link**
+:::
+
+# Motivation {background-color="#1b2838"}
+
+## Why use C/C++?
+
+- **Speed:** Scripting languages are slow. C/C++ is where the actual compute happens.
+- **Rapid iteration:** Mixing in a scripting language gives fast prototyping. Try an idea in Python, without a compile step, then drop into C++ only where it matters.
+- **Reuse.** Eigen, Thrust, Boost, your lab's twenty-year-old solver. Reuse existing highly tested and maintained code, then reimplementing.
+- **Done by major Python libraries:** NumPy, SciPy, scikit-learn, PyTorch, etc., are all a Python skin over C/C++/Fortran.
+
+. . .
+
+The question now is **How to make it easy to use C/C++ libraries in Python?**
+
+## The usual solution: bindings
+
+- **SWIG:** Write interface files and SWIG generates bindings.
+- **pybind11/nanobind:** Write C++ to describe your C++ library and compile it with the library.
+- **ctypes/cffi:** Only supports C. C++ needs an additional wrappers.
+- **Cython:** a third language to learn, in between the two you have.
+
+. . .
+
+All of them are **ahead of time**. You decide what is exposed to Python
+*before* anything is run. Changes to the library, required edits to the bindings.
+
+## You don't know how your library will be used
+
+```cpp
+template <typename T>
+class Matrix { /* ... */ };
+```
+
+**How many bindings does this need?**
+
+**Unbounded.** `Matrix<float>`, `Matrix<double>`, `Matrix<std::complex<double>>`,
+`Matrix<MyType>` — and `MyType` is a class the binding author has never seen.
+
+A template is not a type. It is a *function from types to types*, and requires type information at runtime to evaluate it.
+
+## Solution: C/C++ Just-In-Time Compiler
+
+:::: {.columns}
+::: {.column width="50%"}
+**Ahead of Time**
+
+```default
+source → compile → link → exit
+                ↓
+          run Python
+```
+
+The compiler is gone before your program starts.
+:::
+::: {.column width="50%"}
+**Just in Time**
+
+```default
+Python process
+  └── clang::Interpreter  (alive)
+        ↓ parse, instantiate, JIT
+      new C++ symbols, now
+```
+
+Type declarations are available for *reflection* at runtime.
+:::
+::::
+
+Embed `clang-repl`: a live Clang that parses and JITs C++ incrementally, inside a running process.
+
+Ask it for runtime type reflection to generate bindings, and instantiate templates.
+
+# What is cppjit? {background-color="#1b2838"}
+
+## The stack
+
+```{mermaid}
+flowchart LR
+  P["Python code"] --> CJ["cppjit<br/>(C Python extension)"]
+  CJ --> CI["CppInterOp<br/>(reflection + JIT)"]
+  CI --> CR["clang-repl"]
+  CR --> ORC["JIT → machine code"]
+```
+
+- **cppjit:** is a the Python extension that dynamically generates bindings to C/C++ functions and objects at runtime.
+  It is the successor to **cppyy**, rebuilt on upstream LLVM instead of the Cling C/C++ interpreter.
+- **CppInterOp:** is a C/C++ Just-in-Time compiler and runtime reflection engine built on top of LLVM & clang-repl.
+- **clang-repl:** The LLVM project's incremental C/C++ compiler.
+
+## What it looks like
+
+```python
+import cppjit
+from cppjit import gbl
+
+cppjit.include("boost/numeric/odeint.hpp")   # parse a header
+odeint = gbl.boost.numeric.odeint            # it is a Python module now
+
+State = gbl.std.array[gbl.double, 3]         # instantiate a class template
+rk4   = odeint.runge_kutta4[State]()         # ...and construct it
+```
+
+- `include` parses; **nothing is bound until you touch it**.
+- `gbl` is the global C++ namespace, browsed lazily by reflection.
+- `cppdef("...")` compiles a string of C++ and gives it to you the same way.
+
+# The walk-through {background-color="#1b2838"}
+
+## Setup: What are we computing?
+
+**The Lorenz system:** three coupled differential equations, a simplified model
+of a fluid heated from below. Two of its constants stay fixed; the one knob we turn
+is $\rho$, how hard we heat it.
+
+$$\dot x = \sigma (y - x),\qquad \dot y = x(\rho - z) - y,\qquad \dot z = xy - \beta z$$
+
+For one setting of the knob we integrate **two trajectories** that start almost
+on top of each other, and watch the gap between them. If it grows, the flow is
+chaotic; if it shrinks, the flow settles down.
+
+We use Benettin's algorithm to record how far the two trajectories have drifted
+apart and renormalize it after a few steps.
+
+Then we turn the knob and do it again. The demo sweeps **twelve settings of
+$\rho$, 50,000 time steps each.**
+
+## The two Boost.Odeint pieces we will use {.smaller}
+
+The fourth-order Runge--Kutta method (RK4) is a numerical solver for
+first-order initial value problems given by $\frac{dy}{dx} = f(x, y)$, $y(x_0) = y_0$,
+advancing by step size $h$ using a weighted average of four slope evaluations.
+
+:::: {.columns}
+::: {.column width="52%"}
+**`runge_kutta4`** — the *stepper*: one step
+
+$$\small
+\begin{aligned}
+k_1 &= f(x_n,\; t_n) \\
+k_2 &= f(x_n + \tfrac{h}{2} k_1,\; t_n + \tfrac{h}{2}) \\
+k_3 &= f(x_n + \tfrac{h}{2} k_2,\; t_n + \tfrac{h}{2}) \\
+k_4 &= f(x_n + h\, k_3,\; t_n + h) \\
+x_{n+1} &= x_n + \tfrac{h}{6}\,(k_1 + 2k_2 + 2k_3 + k_4)
+\end{aligned}$$
+
+```python
+def do_step(f, x, t, h):
+    a = f(x,            t)
+    b = f(x + h/2 * a,  t + h/2)
+    c = f(x + h/2 * b,  t + h/2)
+    d = f(x + h   * c,  t + h)
+    return x + h/6 * (a + 2*b + 2*c + d)
+```
+:::
+::: {.column width="48%"}
+**`integrate_n_steps`** — the *driver*: $n$ of them
+
+$$\small
+\begin{aligned}
+x_{n+1} &= \Phi_h(f, x_n, t_n), \quad t_{n+1} = t_n + h \\
+x_N &= \underbrace{\Phi_h \circ \cdots \circ \Phi_h}_{N \text{ times}}\,(x_0)
+\end{aligned}$$
+
+```python
+def integrate_n_steps(step, f, x, t, h, n):
+    for _ in range(n):
+        x = step(f, x, t, h)
+        t += h
+    return x
+```
+:::
+::::
+
+The input `x` can be anything, single number, a vector or any other object.
+That is exactly why both are templates.
+
+## The plan {.smaller}
+
+| Step | What changes | cppjit feature on show |
+|---|---|---|
+| 0 | plain NumPy RK4 — the baseline | |
+| 1 | Odeint's RK4 stepper, Python callback | `include`, class templates, Python callable → C++ |
+| 2 | the callback function in C++ | `cppdef`, C++ classes from Python |
+| 3 | Odeint drives the inner loop | function templates, argument deduction |
+| 4 | Numba | `@njit` calling C++ |
+
+**Benchmark at every step.**
+
+## 0: NumPy
+
+```python
+def rk4_step(f, x, t, h):
+  ...
+
+def lyapunov_numpy(rho, ...):
+    sys = make_rhs_numpy(rho)     # function f
+    x = np.array([1.0, 1.0, 1.0]) # initial state
+    t = 0.0
+    for _ in range(transient):
+        rk4_step(sys, x, t, dt)   # settle onto the attractor
+    y = np.array([x[0] + d0, x[1], x[2]])  # a twin, d0 away
+    total = 0.0
+    for _ in range(steps // renorm):
+        for _ in range(renorm):
+            rk4_step(sys, x, t, dt)  # advance both
+            rk4_step(sys, y, t, dt)  # trajectories
+        total += math.log(renormalise_np(x, y, d0) / d0) # renormalize
+    return total / (steps * dt)   # average growth rate = lambda
+```
+
+**This is our baseline.** Everything is measured against it.
+
+::: {.notes}
+Say this out loud, it pre-empts the fairness question: the benchmark never
+compares two different integrators. Step 0 is classical RK4 in NumPy; Odeint's
+runge_kutta4 computes exactly the same four stages. All five rows agree on
+lambda to two digits -- -0.598 at rho = 10, about +0.90 at rho = 28. What is
+being measured is the interpreter and NumPy's per-call overhead on a
+three-element array, nothing else.
+:::
+
+## 1: Odeint's RK4
+
+```python
+import cppjit
+from cppjit import gbl
+
+cppjit.include("boost/numeric/odeint.hpp")
+State = gbl.std.array[gbl.double, 3]
+rk4 = odeint.runge_kutta4[State]()        # class template, instantiated now
+
+def f(x: const[ref[State]], dxdt: ref[State], t: float) -> None:
+    dxdt[0] = SIGMA * (x[1] - x[0])
+    ...
+
+rk4.do_step(f, x, t, dt)                # Odeint calls Python back
+```
+
+- Annotate a Python function with **C++ types** — `const`, `ref`, `pointer`,
+  just as you would write them in C++.
+- cppjit compiles a C function pointer that calls into Python.
+
+## 1: Not a win {.smaller}
+
+**No faster than NumPy. Nowhere near C++ speed.**
+
+Every step crosses the language boundary multiple times:
+
+::: {.big-diagram}
+```{mermaid}
+flowchart LR
+  PY["Python loop"] -->|rk4.do_step| CPP["Odeint RK4"]
+  CPP -->|callback| PY
+```
+:::
+
+- Profile your code and move the bottleneck to C/C++.
+- Reduce the language boundary crossings as much as possible.
+- Lets rewrite the callback in C/C++.
+
+## 2: The callback function in C++
+
+```python
+cppjit.cppdef(r'''
+struct Lorenz {
+    double sigma, rho, beta;
+    void operator()(const std::array<double,3>& x,
+                    std::array<double,3>& dxdt, double) const {
+        dxdt[0] = sigma * (x[1] - x[0]);
+        ...
+    }
+};
+''')
+
+rk4.do_step(gbl.Lorenz(SIGMA, rho, BETA), x, t, dt)
+```
+
+- `cppdef` compiles C++ from a string; the class is a Python type immediately.
+- Odeint now gets a real functor. Four crossings gone.
+- One left, and the Python loop still pays it 101,000 times per $\rho$.
+
+## What we are integrating
+
+:::: {.columns}
+::: {.column width="52%"}
+![](images/lorenz-attractor.png){width="100%"}
+:::
+::: {.column width="48%"}
+```python
+x = State([1.0, 1.0, 1.0])
+for _ in range(4000):
+    rk4.do_step(rhs28, x, 0.0, DT)
+    trajectory.append((x[0], x[1], x[2]))
+```
+
+The Odeint stepper, our Python callback, 4 000 steps at $\rho = 28$.
+
+**Steps 0 and 1 both trace exactly this.** Everything that follows is the same
+path, drawn faster.
+:::
+::::
+
+::: {.notes}
+The pretty slide -- let it breathe for a few seconds, it is the only picture
+until the speed-up chart at the end.
+
+The point to make: from here on nothing about the *answer* changes. Every step
+in this talk computes the same trajectories to the same precision; the only
+thing moving is where the language boundary sits. If a step ever changed the
+numbers, that would be a bug, and the notebook asserts it does not.
+
+Also worth saying once: this is the state of the whole fluid layer tracing a
+path, not a particle flying around a room.
+:::
+
+## 3: Move the inner loop to Odeint
+
+```python
+odeint.integrate_n_steps.__release_gil__ = True   # let other threads run
+
+odeint.integrate_n_steps(rk4, sys, x, 0.0, dt, renorm)
+```
+
+- `integrate_n_steps` is a **function template**. cppjit deduces the template
+  arguments *from the Python objects you passed*, instantiates it, calls it.
+- One crossing now covers `renorm` steps instead of one — **201 per $\rho$
+  instead of 101 000**.
+- Big enough, at last, to be worth releasing the GIL around.
+
+No `integrate_n_steps<runge_kutta4<array<double,3>>, Lorenz, ...>` written
+anywhere. Such instantiations cannot be supported by any static binding generators.
+
+## 4: Numba
+
+```python
+import cppjit.numba_ext
+
+@numba.njit(nogil=True)
+def lyapunov_step4(rho, dt, transient, steps, renorm, d0):
+    rk4 = RK4(); sys = gbl.Lorenz(SIGMA, rho, BETA); x = State((1.0, 1.0, 1.0))
+    ...
+        rk4.do_step(sys, x, t, dt)     # a C++ call, from Numba compiled code
+    ...
+```
+
+- This is the same code from step 2, with the addition of the `@numba.njit` decorator.
+- The decorator lets Numba compile the Python code to direct machine, eliminating the Python interpreter completely.
+- `cppjit.numba_ext` tells Numba how to properly compile the calls to C/C++, by performs function resolution and exposing the function ABI.
+
+<!--
+**66.3 ms → 1.41 ms** per $\rho$, and nothing is left in Python.
+-->
+
+## Benchmark Results {.smaller}
+
+Every step was timed in single and multi threaded execution.
+
+| | 1 thread | 24 threads |
+|---|---:|---:|
+| 0: NumPy RK4 | 8 542 ms (1×) | 8 760 ms (1.0×) |
+| 2: C++ callback function | 796 ms (11×) | 836 ms (1.0×) |
+| 3: Odeint inner loop | 34.5 ms (**248×**) | 24.6 ms (**1.4×**) |
+| **4: `@njit`** | 17.0 ms (**504×**) | **5.4 ms** (**3.1×**) |
+
+- Reduce language boundary crossing by compiling as much as possible. Avoid loops that are written in Python.
+- Threads benefit only when interaction with the interpreter is low. Otherwise the cost of acquiring and release GIL degrades performance.
+
+> Move only the hot code into C++. **Measure.** Repeat.
+
+## Feature: C++ exceptions
+
+```python
+try:
+    odeint.integrate_n_steps(stepper, sys, x, 0.0, 1.0, 20,
+                             odeint.null_observer(),
+                             odeint.max_step_checker(budget))
+except odeint.no_progress_error as e:
+    print(type(e).__cpp_name__, e.what())
+```
+
+- The exception arrives as an exception of **the same C++ type** —
+  here `boost::wrapexcept<no_progress_error>`.
+- `except` works against the class **or any of its bases** —
+  `odeint.odeint_error`, `gbl.std.runtime_error`, then `gbl.std.exception`.
+
+**No error codes, no wrapper hierarchy to maintain.** C++ that you write with
+`cppdef` throws into Python the same way.
+
+## Feature: inheriting from C++ in Python {.smaller}
+
+```python
+cppjit.cppdef(r'''
+struct Observer {
+    virtual void observe(const std::array<double,3>& x, double t) {}
+};
+void integrate_watched(const Lorenz& sys, Observer& obs, double dt, int n) {
+    ...  for (int i = 0; i < n; ++i) { rk4.do_step(sys, x, i*dt, dt);
+                                       obs.observe(x, (i+1)*dt); }
+}
+''')
+
+class Counter(gbl.Observer):          # Python class, C++ base
+    def observe(self, x, t):              # C++ calls this, through the vtable
+        self.trajectory.append((x[0], x[1], x[2]))
+
+watcher = Counter()
+gbl.integrate_watched(gbl.Lorenz(SIGMA, 28.0, BETA), watcher, DT, 5000)
+```
+
+- `integrate_watched` is **plain C++** holding an `Observer&`. It knows nothing
+  about Python; the override is found the ordinary way.
+- The whole trajectory is collected **from inside the C++ loop**, into a Python
+  list — two wings at $\rho = 28$, one fixed point at $\rho = 10$.
+
+## Feature: CUDA support {.smaller}
+
+**Thrust reduction called from Python.** Passing CUDA compiler flags and
+including Thrust and CUB headers, creates a host/device interpreter pair:
+
+:::: {.columns}
+::: {.column width="70%"}
+**CUDA C++**
+
+```cpp
+#include <thrust/transform_reduce.h>
+#include <thrust/execution_policy.h>
+#include <thrust/iterator/counting_iterator.h>
+#include <thrust/functional.h>
+#include <thrust/complex.h>
+
+double thrust_reduce(long N) {
+    static_assert(THRUST_DEVICE_SYSTEM == THRUST_DEVICE_SYSTEM_CUDA);
+    return thrust::transform_reduce(
+        thrust::device,
+        thrust::counting_iterator<long>(0),
+        thrust::counting_iterator<long>(N),
+        [] __device__ (long i) -> double {
+            double u = double(i) * 0.05, mag = exp(-0.5 * 0.04 * u * u);
+            return thrust::norm(thrust::complex<double>(mag * cos(u), -mag * sin(u)));
+        },
+        0.0, thrust::plus<double>{});
+}
+```
+:::
+::: {.column width="30%"}
+**Python**
+
+```{.python code-line-numbers="false"}
+>>> N = 1 << 24
+>>> cppjit.gbl.thrust_reduce(N)
+89.12269254527581
+```
+:::
+::::
+
+## Feature: CUDA kernels {.smaller}
+
+:::: {.columns}
+::: {.column width="52%"}
+**CUDA C++ launched from Python.** `cppdef` compiles `__global__` kernels that
+can be launched in Python with a CUDA-style configuration:
+
+- Launch:\
+  `kernel[grid, block, shmem, stream](args)`
+- Single cold call: new launch config doesn’t require a recompile
+- Kernels can be loaded from existing PTX from other compilers (NVRTC)
+:::
+::: {.column width="48%"}
+```python
+import cupy as cp
+import cppjit.cuda
+
+cppjit.cppdef("""
+namespace ops {
+__global__ void scale(int* a, int n, int f) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < n) a[i] *= f;
+}
+}""")
+
+a = cp.arange(256, dtype=cp.int32)
+k = cppjit.gbl.ops.scale
+k[4, 64](a, 256, 3)      # grid, block
+k[8, 32](a, 256, 2)      # nothing recompiled
+
+# PTX from nvrtc: same launch path
+mod = cppjit.cuda.load_module(ptx)
+k2 = mod.get_kernel("nv_iscale", "int*, int, int")
+k2[4, 64](a, 256, 3)
+```
+:::
+::::
+
+::: {.notes}
+`cppdef` compiles `__global__` kernels and Python launches them with a
+CUDA-style configuration.
+
+One launcher per kernel, so a new launch configuration compiles nothing. PTX
+from nvrtc takes the same launch path.
+
+Warm launch is within about 0.2 µs of cuda.core. Everything GPU from here on is
+on a development branch.
+:::
+
+## Feature: foreign device arrays {.smaller}
+
+:::: {.columns}
+::: {.column width="44%"}
+**Zero-copy kernel arguments.** Device arrays from other libraries (torch
+tensors, CuPy arrays, any `__cuda_array_interface__` exporter) can be passed in
+place as kernel arguments.
+
+- `__cuda_array_interface__` v1 to v3, and DLPack through `view()`
+- Per-launch checks on device memory, dtype, contiguity, masks
+- Read-only buffers bind only to `const` parameters
+- `cppjit.cuda.view()` imports a buffer once, that can be reused across launches
+:::
+::: {.column width="56%"}
+```python
+import cupy as cp, torch
+import cppjit.cuda
+
+t = torch.zeros(64, device="cuda")
+v = cppjit.cuda.view(t)          # no copy
+v.ptr == t.data_ptr()            # True
+v.shape, v.typestr               # (64,), '<f4'
+
+k = cppjit.gbl.ops.fscale        # (float*, int, float)
+k[1, 64](t, 64, 2.0)             # the torch tensor, in place
+k[1, 64](v, 64, 2.0)             # or its view
+
+a = cp.ones(64, dtype=cp.float32)
+k[1, 64](a, 64, 2.0)             # a CuPy array
+k[1, 32](a[::2], 32, 2.0)
+# TypeError: ... is not C-contiguous; CUDA
+#   kernels take dense buffers (copy it first)
+```
+:::
+::::
+
+::: {.notes}
+Kernel arguments take foreign device arrays in place: torch tensors, CuPy
+arrays, any `__cuda_array_interface__` exporter. DLPack-only arrays go through
+`cppjit.cuda.view()`.
+
+Each launch checks device memory, dtype and contiguity. The last lines show the
+error for a strided view.
+
+`cppjit.cuda.view()` imports a buffer once: +0.30 µs per launch over a raw
+pointer, against +0.80 µs for a CuPy array, which rebuilds its interface dict on
+every access.
+:::
+
+## What crosses the boundary
+
+:::: {.columns}
+::: {.column width="50%"}
+**C++ → Python**
+
+- functions, overloads, default arguments
+- classes, methods, operators, `std::` containers
+- class *and* function templates
+- exceptions, as the real C++ type
+:::
+::: {.column width="50%"}
+**Python → C++**
+
+- Python callables as C++ functors / function pointers
+- Python subclasses of C++ base classes
+- Numba `@njit` code
+- `__release_gil__` on any call that does not touch Python
+- Python arrays and containers to C++ functions/CUDA kernels
+:::
+::::
+
+<!-- **Nothing is written ahead of time, and nothing is generated to disk.** -->
+
+
+## CppJIT {.smaller}
+
+:::: {.columns}
+::: {.column width="55%"}
+Some use cases:
+
+- **Numerics and data science:** Offload performance-critical code from Python
+  to C++.
+- **Template-heavy APIs:** STL, Boost, Eigen, and user templates instantiate
+  lazily at call sites.
+- **Building Domain-Specific Languages:** User-defined *"pythonization"* layer
+  adapts bindings into Pythonic libraries.
+
+CppJIT powers the [ROOT analysis framework](https://root.cern/) used at CERN:
+high-performance C++ libraries for particle physics data processing,
+statistical analysis and visualization automatically available as a Python
+library.
+
+[→ Discover the Higgs boson in a Python notebook](https://jupyterhub.jonasrembser.com)
+:::
+::: {.column width="45%"}
+```{.python code-line-numbers="false"}
+import cppjit as cpp
+
+cpp.load_library("myGameEngineLib.so")
+cpp.include("myGameEngineLib.h")
+cpp.gbl.Scene("World1").render(args)
+```
+
+::: {.code-callouts}
+[class]{style="left: 10ch"} [constructor]{style="left: 18.5ch"} [method]{style="left: 27.5ch"}
+:::
+
+![](images/cppjit-dsl.png){width="100%" fig-alt="C++ libraries such as Kokkos, CUDA C++, libMesh and Ginkgo go through cppjit and come out as a Python DSL"}
+:::
+::::
+
+# Conclusion {background-color="#1b2838"}
+
+## Takeaways
+
+- **C++ libraries can be used directly from Python** — no wrapper code, no
+  build steps, no generated files.
+- **Templates are first-class.** Instantiation happens on-demand.
+- **Performance is incremental.** Profile, move the hot code, measure, repeat.
+- **It goes both ways** — inheritance, callbacks & exceptions.
+- **Interoperates** with existing scientific Python libraries, e.g NumPy, CuPy, Numba
+- **Supports what the compiler does** - additional flags (e.g --cuda, --fopenmp), can be configured at startup.
+
+<!--
+## Where the project is
+
+- **cppjit** — successor to cppyy, on **upstream LLVM** rather than a Cling fork.
+  Alpha: on PyPI, API still moving.
+- **CppInterOp** — the reflection and JIT layer; also used by **xeus-cpp**,
+  **jank**, **CppInterOp.jl**.
+- **Works today:** functions, overloads, classes, templates, inheritance both
+  ways, exceptions, the GIL, Numba, CUDA.
+- **Rough edges:** error messages, startup cost, constructing C++ objects
+  inside `@njit`, the browser build.
+
+**Contributions and bug reports are very welcome.**
+-->
+
+## Get involved
+
+- cppjit — <https://github.com/compiler-research/cppjit> · <https://pypi.org/project/cppjit/>
+- CppInterOp — <https://github.com/compiler-research/CppInterOp> · <https://cppinterop.readthedocs.io>
+- cppyy — <https://github.com/wlav/cppyy>
+- This talk, live in your browser — **TBD-link**
+- The internals, for compiler people — <https://vipulcariappa.xyz/presentations/> · <https://yt.cool/EuroLLVM-cppjit>
+
+## Thank you {.center}
+
+**Vipul Cariappa** · FPLaunchpad, IIT Madras.
+
+**Aaron Jomy** · ROOT project, CERN.
+
+Work by the [compiler-research.org](https://compiler-research.org) group, Princeton University & CERN.
+
+**Questions?**

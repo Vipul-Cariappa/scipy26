@@ -1,0 +1,4 @@
+[submodule "cppjit"]
+	path = cppjit
+	url = git@github.com:Vipul-Cariappa/cppjit.git
+	branch = dev/scipy26

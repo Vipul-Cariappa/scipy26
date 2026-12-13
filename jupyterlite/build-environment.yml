@@ -1,0 +1,31 @@
+# The host environment that runs `jupyter lite build`. Native packages only --
+# nothing here ends up in the browser.
+#
+# Keep this in step with the `scipy26-wasm` environment used for local builds:
+#   micromamba create -f jupyterlite/build-environment.yml
+name: scipy26-wasm
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.13
+  - pip
+  # jupyterlite-xeus shells out to `micromamba create --platform=emscripten-wasm32`
+  # to build the wasm environment, so micromamba must be on PATH.
+  - micromamba
+  # read by jupyterlite-xeus to parse environment.yml
+  - pyyaml
+  # only needed if a wasm package ever has to be compiled here (e.g. cppjit)
+  - cmake
+  - make
+  - ninja
+  - pip:
+      - jupyterlite-core==0.8.8
+      - jupyterlite-xeus==7.1.2
+      - jupyterlab~=4.6.6
+      - notebook~=7.6.5
+      # RevealJS presentation mode. This is a prebuilt (federated) JupyterLab
+      # extension; `jupyter lite build` picks it up from this environment's
+      # share/jupyter/labextensions and copies it into dist/extensions/.
+      - jupyterlab-rise==0.43.1

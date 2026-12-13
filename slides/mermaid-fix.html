@@ -1,0 +1,73 @@
+<script>
+// Quarto renders each mermaid diagram inside the slide, i.e. inside
+// `.reveal .slides`, which reveal.js scales with a CSS transform to fit the
+// window. Mermaid sizes every node by measuring its label with
+// getBoundingClientRect, so the numbers it gets back are already multiplied by
+// that scale, and it then uses them as unscaled SVG user units. Every box ends
+// up too small for its own text, by exactly the reveal scale factor, and since
+// the label is anchored at the box's top-left the text spills down and to the
+// right instead of sitting centred. The error grows as the window shrinks.
+//
+// Fix: once quarto is done, render every diagram a second time in a detached
+// container attached to <body>, where nothing is scaled, and swap the result
+// in. Fonts are identical there (mermaid's own <style> pins them to the
+// --mermaid-* variables, which are defined on :root), so the measurements are
+// the ones the slide actually renders with.
+(function () {
+  const sources = [];
+
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("pre.mermaid-js").forEach(function (el) {
+      sources.push(el.textContent.replace(/&nbsp;/g, " "));
+    });
+  });
+
+  function remeasure() {
+    const svgs = Array.from(document.querySelectorAll("svg.mermaid-js"));
+    if (!svgs.length || svgs.length !== sources.length) return false;
+
+    const host = document.createElement("div");
+    host.style.cssText =
+      "position:absolute;left:-20000px;top:0;width:4000px;visibility:hidden";
+    document.body.appendChild(host);
+
+    // Sequentially: mermaid reuses the container, so concurrent renders clash.
+    (async function () {
+      for (let i = 0; i < svgs.length; i++) {
+        try {
+          const res = await window.mermaid.mermaidAPI.render(
+            "mermaid-remeasured-" + i,
+            sources[i],
+            host
+          );
+          const box = document.createElement("div");
+          box.innerHTML = res.svg;
+          const svg = box.querySelector("svg");
+          svg.classList.add("mermaid-js");
+          // Keep quarto's responsive sizing (see mermaid-init.js).
+          if (svgs[i].getAttribute("width") === "100%") {
+            svg.setAttribute("width", "100%");
+            svg.removeAttribute("height");
+          }
+          svg.setAttribute("style", svgs[i].getAttribute("style") || "");
+          svgs[i].replaceWith(svg);
+        } catch (e) {
+          console.warn("mermaid re-measure failed", e);
+        }
+      }
+      host.remove();
+    })();
+
+    return true;
+  }
+
+  window.addEventListener("load", function () {
+    // Quarto's own handler is async, so the SVGs are not in the DOM yet.
+    let tries = 0;
+    (function wait() {
+      if (remeasure() || ++tries > 100) return;
+      setTimeout(wait, 50);
+    })();
+  });
+})();
+</script>

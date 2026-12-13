@@ -1,0 +1,58 @@
+diff --git a/lib/CppInterOp/CppInterOpInterpreter.h b/lib/CppInterOp/CppInterOpInterpreter.h
+index 85c3444..1cb2805 100644
+--- a/lib/CppInterOp/CppInterOpInterpreter.h
++++ b/lib/CppInterOp/CppInterOpInterpreter.h
+@@ -572,12 +572,22 @@ public:
+     if (isInSyntaxOnlyMode())
+       return nullptr;
+ 
+-    auto addressOrErr =
+-        getSymbolAddressFromLinkerName(SymName); // TODO: Or getSymbolAddress
++    auto addressOrErr = getSymbolAddressFromLinkerName(SymName);
+     if (addressOrErr)
+       return addressOrErr->toPtr<void*>();
+-
+-    llvm::consumeError(addressOrErr.takeError()); // okay to be missing
++    llvm::consumeError(addressOrErr.takeError());
++
++    // Fall back to the IR name. Which of the two spellings resolves depends on
++    // the executor: the wasm one looks symbols up with dlsym and only ever sees
++    // IR names, so a linker-name lookup misses everything the JIT produced.
++    // compileFunction leans on this to hand back the wrapper it just built, and
++    // a miss there is silent -- it reports the compile as failed, for code that
++    // compiled cleanly.
++    auto irOrErr = getSymbolAddress(SymName);
++    if (irOrErr)
++      return irOrErr->toPtr<void*>();
++
++    llvm::consumeError(irOrErr.takeError()); // okay to be missing
+     return nullptr;
+   }
+ 
+diff --git a/lib/CppInterOp/DynamicLibraryManagerSymbol.cpp b/lib/CppInterOp/DynamicLibraryManagerSymbol.cpp
+index 57f74b7..d816790 100644
+--- a/lib/CppInterOp/DynamicLibraryManagerSymbol.cpp
++++ b/lib/CppInterOp/DynamicLibraryManagerSymbol.cpp
+@@ -1315,11 +1315,22 @@ void DynamicLibraryManager::initializeDyld(
+   if (m_Dyld)
+     delete m_Dyld;
+ 
++#ifdef __EMSCRIPTEN__
++  // A browser has no executable object file to inspect and no native dynamic
++  // loader to enumerate: createObjectFile fails on whatever GetExecutablePath
++  // returns, and cantFail turns that into an abort. The abort surfaces from
++  // whichever API first reaches the manager -- AddSearchPath, in practice --
++  // as a wasm trap with nothing to connect it back to here. Symbol resolution
++  // under emscripten goes through its own dlopen/dlsym anyway, so name the
++  // format directly and skip the inspection.
++  m_Dyld = new Dyld(*this, shouldPermanentlyIgnore, "WASM");
++#else
+   std::string exeP = GetExecutablePath();
+   auto ObjF = cantFail(llvm::object::ObjectFile::createObjectFile(exeP));
+ 
+   m_Dyld = new Dyld(*this, shouldPermanentlyIgnore,
+                     ObjF.getBinary()->getFileFormatName());
++#endif
+ }
+ 
+ std::string DynamicLibraryManager::searchLibrariesForSymbol(
