@@ -46,6 +46,14 @@ jobs:
           # emscripten-wasm32 environment itself with micromamba.
           jupyter lite build --contents ../src --output-dir ../dist
 
+      - name: Build the reveal.js deck
+        shell: bash -el {0}
+        run: |
+          # The deck is what gets presented; the JupyterLite site sits beside
+          # it for anyone who wants a live kernel. reveal.js is vendored into
+          # the site so presenting does not depend on conference wifi.
+          ./jupyterlite/build-slides.sh dist
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:
