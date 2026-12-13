@@ -6,3 +6,6 @@ tmp/
 /dist/
 .jupyterlite.doit.db
 _output/
+
+# Local Claude Code guidance, not shared
+CLAUDE.md
