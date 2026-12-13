@@ -69,11 +69,20 @@ relative to the working directory. The build creates the WebAssembly
 environment itself from `jupyterlite/environment.yml` — no emsdk and no source
 builds are needed.
 
+Then build the reveal.js deck into the same output directory:
+
+```bash
+micromamba run -n scipy26-wasm ./jupyterlite/build-slides.sh dist
+```
+
 Serve it:
 
 ```bash
 micromamba run -n scipy26-wasm python -m http.server -d dist 8000
 ```
+
+- <http://localhost:8000/slides.html> — the talk, as reveal.js
+- <http://localhost:8000/lab/> — the live JupyterLite site beside it
 
 `dist/` is about 160 MB, most of it the wasm CPython and the packed conda
 environment. CI publishes it to GitHub Pages on every push to `main`
@@ -90,25 +99,24 @@ environment. CI publishes it to GitHub Pages on every push to `main`
   the outputs currently stored in the notebook are from a partial run.
 - **`jupyterlab-rise` does not work under JupyterLite.** Its presentation mode
   is served by a Jupyter *Server* extension (`extension_url = "/rise"`), and
-  JupyterLite has no server, so the toolbar button opens a 404. The extension is
-  still installed for presenting from a real Jupyter server locally.
+  JupyterLite has no server, so the toolbar button opens a 404. That is why the
+  deck is built statically with nbconvert instead. The extension is still
+  installed for presenting from a real Jupyter server locally.
 - **No threads.** The wasm CPython is single-threaded, so the
   `ThreadPoolExecutor` and `numba.prange` steps show no speed-up in the browser.
 
 ## Presenting
 
-From a real Jupyter server, where RISE works:
+The deck is `dist/slides.html`: reveal.js, with the notebook's saved outputs and
+no live kernel. `jupyterlite/build-slides.sh` vendors reveal.js into the site
+rather than loading it from a CDN, so presenting does not depend on the network.
+Every cell carries `slideshow.slide_type: "slide"`.
+
+To present with a live kernel instead -- where the cppjit cells really run --
+use a local Jupyter server, where RISE works:
 
 ```bash
 micromamba run -n scipy26 jupyter lab src/lorenz-odeint-demo.ipynb
 ```
 
-and use the RISE button in the toolbar. Every cell carries
-`slideshow.slide_type: "slide"`.
-
-A static reveal.js deck, with saved outputs and no live kernel:
-
-```bash
-micromamba run -n scipy26 jupyter nbconvert --to slides --output-dir dist \
-    src/lorenz-odeint-demo.ipynb
-```
+and use the RISE button in the toolbar.
