@@ -1,0 +1,8 @@
+/*-- scss:rules --*/
+
+// Mermaid renders client-side at its natural size, which is too small to read
+// from the back of a room. Scale the whole diagram up in place.
+.reveal .big-diagram {
+  zoom: 1.7;
+  margin: 0.2em 0 0.5em;
+}

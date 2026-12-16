@@ -9,3 +9,11 @@ _output/
 
 # Local Claude Code guidance, not shared
 CLAUDE.md
+
+# vscode
+.vscode/
+
+# Quarto deck build output
+/slides/main.html
+/slides/main_files/
+/slides/.quarto/
