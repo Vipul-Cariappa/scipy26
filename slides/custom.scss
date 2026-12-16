@@ -6,3 +6,38 @@
   zoom: 1.7;
   margin: 0.2em 0 0.5em;
 }
+
+// Sponsor logo strip, bottom-right of every slide. Quarto's default cap is far
+// too small for a three-logo composite, and the strip has to clear the slide
+// number in the corner.
+.reveal .slide-logo {
+  max-height: 46px !important;
+  height: 46px !important;
+  bottom: 10px !important;
+  right: 12px !important;
+  max-width: none !important;
+  width: auto !important;
+}
+
+// Keep the footer text clear of the strip.
+.reveal .footer {
+  padding-right: 300px;
+}
+
+// The title slide carries the same logos, large, as its background image.
+// The footer repeats the title, which the title slide already shows.
+.reveal:has(section.quarto-title-block.present) {
+  .slide-logo,
+  .footer {
+    display: none !important;
+  }
+}
+
+// The logos are dark artwork; on the section dividers they need a light plate
+// to sit on. reveal.js puts this class on the viewport for dark slides.
+.reveal.has-dark-background .slide-logo {
+  background: rgba(255, 255, 255, 0.93);
+  border-radius: 6px;
+  padding: 5px 9px;
+  box-sizing: content-box;
+}

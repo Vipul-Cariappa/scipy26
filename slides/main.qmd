@@ -7,6 +7,7 @@ date: 2026-12-20
 format:
   revealjs:
     theme: [default, custom.scss]
+    logo: images/footer-logos.png
     syntax-highlighting: pygments
     slide-number: true
     footer: "cppjit: Accelerating Python using C++ | SciPy India"
@@ -16,6 +17,10 @@ format:
     width: 1280
     height: 760
     transition: none
+title-slide-attributes:
+  data-background-image: images/title-logos.png
+  data-background-size: contain
+  data-background-position: center
 ---
 
 ## Where we are going {.smaller}
@@ -660,8 +665,10 @@ interpreter out from between them.
 
 ## Thank you {.center}
 
-**Vipul Cariappa** · FPLaunchpad, IIT Madras
+**Vipul Cariappa** · FPLaunchpad, IIT Madras.
 
-Work by the **Compiler-Research group**, Princeton University & CERN
+**Aaron Jomy** · EP-SFT, CERN.
+
+Work by the Compiler-Research group, Princeton University & CERN.
 
 **Questions?**
