@@ -1,0 +1,501 @@
+---
+title: "cppjit: Accelerating Python using C++"
+subtitle: "Use a C++ library from Python. No bindings, no build step."
+author: ["Vipul Cariappa", "Aaron Jomy"]
+institute: ["FPLaunchpad, IIT Madras", "EP-SFT, CERN"]
+date: 2026-12-20
+format:
+  revealjs:
+    theme: default
+    slide-number: true
+    footer: "cppjit: Accelerating Python using C++ | SciPy India"
+    code-line-numbers: true
+    highlight-style: github
+    center-title-slide: true
+    width: 1280
+    height: 760
+    transition: none
+---
+
+## Where we are going {.smaller}
+
+- **The problem.** Python is where the science is written; the speed is in C and C++.
+- **The usual answer.** Write bindings. Build them. Maintain them.
+- **cppjit.** Keep a C++ compiler alive inside the interpreter and bind on demand.
+- **The walk-through.** One real tool — chaos in the Lorenz system — taken from
+  SciPy to [Boost.Odeint](https://www.boost.org/doc/libs/release/libs/numeric/odeint/)
+  *one piece at a time*, measured at every step.
+
+::: {.callout-note appearance="minimal"}
+Slides and a live notebook: **TBD-link**
+:::
+
+# Motivation {background-color="#1b2838"}
+
+## Why reach for C++ at all?
+
+- **Speed.** The inner loop of a simulation is not where Python is at its best.
+- **Reuse.** Odeint, Eigen, Thrust, Boost, your lab's twenty-year-old solver —
+  the code already exists, tested and maintained by somebody else.
+- **The split is already there.** NumPy, SciPy, scikit-learn, PyTorch: all of
+  them are a Python skin over C or C++.
+
+. . .
+
+So the question is not *whether* to cross the language boundary. It is **how
+much it costs you to cross it.**
+
+## The usual answer: write bindings {.smaller}
+
+- **SWIG** — interface files, a parser of its own, a generation step.
+- **pybind11 / nanobind** — a C++ file per API, compiled with your extension.
+- **ctypes / cffi** — C only; C++ needs an `extern "C"` shim written by hand.
+- **Cython** — a third language to learn, in between the two you have.
+
+. . .
+
+All of them are **ahead of time**. You decide what is reachable from Python
+*before* you run anything — and every time you want one more function, you
+edit, rebuild, reinstall, restart.
+
+## The part that actually hurts
+
+```cpp
+template <class State>
+class runge_kutta4 { /* ... */ };
+
+template <class Stepper, class System, class State>
+void integrate_n_steps(Stepper, System, State&, double, double, int);
+```
+
+**How many bindings does this need?**
+
+. . .
+
+**Unbounded.** A template is not code until somebody chooses the types. An
+ahead-of-time binding generator has to guess which instantiations you will
+want — so header-only, template-heavy C++ is exactly where bindings hurt most.
+
+## So keep the compiler around
+
+:::: {.columns}
+::: {.column width="50%"}
+**Ahead of time**
+
+```default
+source → compile → link → exit
+                ↓
+          run Python
+```
+
+The compiler is gone before your program starts.
+:::
+::: {.column width="50%"}
+**Compiler as a service**
+
+```default
+Python process
+  └── clang::Interpreter  (alive)
+        ↓ parse, instantiate, JIT
+      new C++ symbols, now
+```
+
+Type declarations are available for *reflection* at runtime.
+:::
+::::
+
+. . .
+
+That is `clang-repl`: a live Clang that parses and JITs C++ incrementally,
+inside a running process.
+
+# What is cppjit? {background-color="#1b2838"}
+
+## The stack
+
+```{mermaid}
+flowchart LR
+  P["Python code"] --> CJ["cppjit<br/>(CPython extension)"]
+  CJ --> CI["CppInterOp<br/>(reflection + JIT C API)"]
+  CI --> CR["clang-repl<br/>(clang::Interpreter)"]
+  CR --> ORC["ORC JIT → machine code"]
+```
+
+- **clang-repl** — upstream LLVM; compiles C++ incrementally.
+- **CppInterOp** — a stable C API for *asking questions about* C++ declarations
+  and calling them.
+- **cppjit** — the Python side: proxy types, converters, pythonizations. The
+  successor to **cppyy**, rebuilt on upstream LLVM instead of a Cling fork.
+
+## What it looks like
+
+```python
+import cppjit
+from cppjit import gbl
+
+cppjit.include("boost/numeric/odeint.hpp")   # parse a header
+odeint = gbl.boost.numeric.odeint            # it is a Python module now
+
+State = gbl.std.array[gbl.double, 3]         # instantiate a class template
+rk4   = odeint.runge_kutta4[State]()         # ...and construct it
+```
+
+- `include` parses; **nothing is bound until you touch it**.
+- `gbl` is the global C++ namespace, browsed lazily by reflection.
+- `cppdef("...")` compiles a string of C++ and gives it to you the same way.
+
+## What crosses the boundary {.smaller}
+
+:::: {.columns}
+::: {.column width="50%"}
+**C++ → Python**
+
+- functions, overloads, default arguments
+- classes, methods, operators, `std::` containers
+- class *and* function templates
+- exceptions, as the real C++ type
+:::
+::: {.column width="50%"}
+**Python → C++**
+
+- Python callables as C++ functors / function pointers
+- Python subclasses of C++ base classes (virtual dispatch back into Python)
+- NumPy buffers, Numba `@njit` code
+- `__release_gil__` on any call that does not touch Python
+:::
+::::
+
+. . .
+
+**Nothing is written ahead of time, and nothing is generated to disk.**
+
+# The walk-through {background-color="#1b2838"}
+
+## The tool: where is the Lorenz system chaotic? {.smaller}
+
+$$\dot x = \sigma (y - x),\qquad \dot y = x(\rho - z) - y,\qquad \dot z = xy - \beta z$$
+
+For each $\rho$, estimate the **largest Lyapunov exponent** $\lambda$ — how fast
+two nearby trajectories separate.
+
+- $\lambda > 0$ → chaos  ·  $\lambda < 0$ → fixed point  ·  $\lambda \approx 0$ → periodic
+
+**Benettin's algorithm:** run two trajectories $\delta_0 = 10^{-8}$ apart; every
+few steps measure the separation $d$, add $\ln(d/\delta_0)$ to a running total,
+and pull the second trajectory back to $\delta_0$.
+
+Sweeping $\rho$ gives a map of chaos — **800 integrations**, each 11 000 steps.
+
+## The plan {.smaller}
+
+| Step | What changes | C++ feature on show |
+|---|---|---|
+| 0 | SciPy's `RK45` stepper | — |
+| 1 | Odeint's RK4 stepper, Python RHS | `include`, class templates, Python callable → C++ |
+| 2 | right-hand side in C++ | `cppdef`, C++ classes from Python |
+| 3 | Odeint drives the inner loop | function templates, argument deduction |
+| 4 | record a trajectory | Python observer called from C++ |
+| 5 | whole algorithm in C++ | our own templates, instantiated from Python |
+| 6 | new systems from Python | cross-language inheritance |
+| 7 | when C++ throws | C++ exceptions → Python `except` |
+| 8 | all cores | `__release_gil__` + threads |
+| 9 | Numba | `@njit` calling C++ |
+
+**Benchmark at every step.** The point is the *shape* of the curve, not one number.
+
+## Step 0 — pure Python {.smaller}
+
+```python
+def lyapunov_scipy(rho, ...):
+    sys = make_rhs_scipy(rho)                 # a NumPy closure
+    x = np.array([1.0, 1.0, 1.0])
+    for _ in range(transient):
+        rk45_step(sys, x, t, dt)              # SciPy RK45, one step
+    ...
+```
+
+How you would write it today. SciPy's `RK45` plus NumPy arrays.
+
+. . .
+
+**This is the baseline.** Everything from here is measured against it.
+
+::: {.notes}
+Switch to the notebook. Run step 0, read the timing out loud, leave it on screen.
+:::
+
+## Step 1 — borrow Odeint's stepper {.smaller}
+
+```python
+cppjit.include("boost/numeric/odeint.hpp")
+State = gbl.std.array[gbl.double, 3]
+rk4 = odeint.runge_kutta4[State]()        # class template, instantiated now
+
+def rhs(x: const[ref[State]], dxdt: ref[State], t: float) -> None:
+    dxdt[0] = SIGMA * (x[1] - x[0])
+    ...
+
+rk4.do_step(rhs, x, t, dt)                # Odeint calls Python back
+```
+
+- Annotate a Python function with **C++ types** — `const`, `ref`, `pointer`,
+  just as you would write them in C++.
+- cppjit compiles a C function pointer that calls into Python.
+
+## Step 1 — a warning, not a win {.smaller}
+
+**Faster than SciPy. Nowhere near C++ speed.**
+
+Every step crosses the language boundary **five times**:
+
+```{mermaid}
+flowchart LR
+  PY["Python loop"] -->|do_step| CPP["Odeint RK4"]
+  CPP -->|rhs ×4| PY
+```
+
+. . .
+
+Swapping in a C++ library is not enough on its own. **Where the boundary sits
+is the whole story** — that is what the next three steps are about.
+
+## Step 2 — the right-hand side in C++ {.smaller}
+
+```python
+cppjit.cppdef(r'''
+struct Lorenz {
+    double sigma, rho, beta;
+    void operator()(const std::array<double,3>& x,
+                    std::array<double,3>& dxdt, double) const {
+        dxdt[0] = sigma * (x[1] - x[0]);
+        ...
+    }
+};
+''')
+
+rk4.do_step.__release_gil__ = True
+rk4.do_step(gbl.Lorenz(SIGMA, rho, BETA), x, t, dt)
+```
+
+- `cppdef` compiles C++ from a string; the class is a Python type immediately.
+- Odeint now gets a **real functor it can inline**. Four crossings gone.
+
+## Step 3 — give Odeint the inner loop {.smaller}
+
+```python
+odeint.integrate_n_steps(rk4, sys, x, 0.0, dt, renorm)
+```
+
+- `integrate_n_steps` is a **function template**. cppjit deduces the template
+  arguments *from the Python objects you passed*, instantiates it, calls it.
+- One crossing now covers `renorm` steps instead of one.
+
+. . .
+
+No `integrate_n_steps<runge_kutta4<array<double,3>>, Lorenz, ...>` written
+anywhere. **This is the instantiation a binding generator could not have guessed.**
+
+## Step 4 — callbacks are fine *when they are cheap* {.smaller}
+
+```python
+trajectory = []
+
+def record(x: const[ref[State]], t: float) -> None:
+    trajectory.append((x[0], x[1], x[2]))
+
+odeint.integrate_const(rk4, gbl.Lorenz(SIGMA, 28.0, BETA),
+                       x, 0.0, 40.0, DT, record)
+```
+
+An **observer** runs once per output point — a few thousand calls, against
+millions of right-hand-side evaluations.
+
+**The rule is not "never call Python from C++".** It is *count the calls*.
+
+::: {.notes}
+Show the attractor plot. This is the pretty slide; let it breathe.
+:::
+
+## Step 5 — move the whole loop {.smaller}
+
+```cpp
+template <class System>
+double lyapunov(System sys, double dt, int transient,
+                int steps, int renorm, double d0) {
+    ode::runge_kutta4<State> rk4;
+    ...
+}
+```
+
+```python
+gbl.lyapunov(gbl.Lorenz(SIGMA, rho, BETA), DT, TRANSIENT, STEPS, RENORM, D0)
+```
+
+- **Our** template, over any Odeint-compatible system type.
+- Python picks the type and triggers the instantiation on first call.
+- One crossing per $\rho$. **Fast enough to sweep properly** — 800 values.
+
+::: {.notes}
+Run the sweep. This is the plot the tool exists to make.
+:::
+
+## Step 6 — let users add systems, in Python {.smaller}
+
+```cpp
+struct DynamicalSystem {
+    virtual void rhs(const std::array<double,3>&,
+                     std::array<double,3>&, double) const = 0;
+};
+```
+
+```python
+class Rossler(gbl.DynamicalSystem):          # subclass C++, in Python
+    def rhs(self, x, dxdt, t):
+        dxdt[0] = -x[1] - x[2]
+        ...
+
+gbl.lyapunov(Rossler(), ...)                 # the C++ engine, unchanged
+```
+
+cppjit generates a C++ class whose virtual `rhs` dispatches back into Python.
+
+. . .
+
+Once a system earns it, **the same class moves to C++** — same base, same engine.
+
+## Step 7 — when C++ throws {.smaller}
+
+```python
+try:
+    odeint.integrate_n_steps(stepper, sys, x, 0.0, 1.0, 20,
+                             odeint.null_observer(),
+                             odeint.max_step_checker(budget))
+except odeint.no_progress_error as e:
+    print(type(e).__cpp_name__, e.what())
+```
+
+- The exception arrives as an exception of **the same C++ type** —
+  here `boost::wrapexcept<no_progress_error>`.
+- `except` works against the class **or any of its bases** —
+  `gbl.std.invalid_argument`, then `gbl.std.exception`.
+
+**No error codes, no wrapper hierarchy to maintain.**
+
+## Step 8 — all the cores {.smaller}
+
+```python
+gbl.lyapunov.__release_gil__ = True          # set on the *template*
+
+with ThreadPoolExecutor(os.cpu_count()) as pool:
+    lam = list(pool.map(lyapunov_step5, RHOS))
+```
+
+- A call into C++ that touches no Python object can **drop the GIL** for its
+  duration — plain `threading` then scales.
+- Set on the template; **every instantiation inherits it**.
+
+. . .
+
+Show both: GIL held, then GIL released. The difference is the core count.
+
+## Step 9 — Numba, the fair comparison {.smaller}
+
+Numba is the other way to make this loop fast. But it **cannot compile SciPy's
+`RK45`** — using it means writing the integrator yourself, in Numba's subset of
+Python.
+
+. . .
+
+**Numba wins this one.** For a 3-variable system, hand-written scalar code
+beats Odeint's generic array algebra. (Compiled ahead of time with `-O2`, the
+C++ is no faster — this is not a JIT penalty.)
+
+**What Odeint brings is everything else:** adaptive and implicit steppers,
+dense output, error control — written, tested and maintained by someone else.
+
+## Step 9 — and they compose {.smaller}
+
+```python
+import cppjit.numba_ext            # registers the C++ <-> Numba bridge
+
+@numba.njit(parallel=True)
+def sweep(rhos):
+    out = np.empty_like(rhos)
+    for i in numba.prange(rhos.size):
+        out[i] = gbl.lorenz_lyapunov(SIGMA, rhos[i], BETA, ...)
+    return out
+```
+
+`@njit` code calls C++ **directly** — no Python in between, no GIL, templates
+instantiated from Numba's own types.
+
+## The scoreboard {.smaller}
+
+| | |
+|---|---|
+| 0: SciPy RK45 | baseline |
+| 1: Odeint stepper + Python RHS | modest |
+| 2: + C++ right-hand side | large jump |
+| 3: + Odeint inner loop | larger |
+| 5: algorithm in C++ | larger still |
+| 8: C++ + threads | × cores |
+| 9: Numba, Numba → C++ | comparable |
+
+**Numbers from the live run — do not read these from the slide.**
+
+::: {.notes}
+Show the bar chart from the notebook, then the 2-D chaos map over (sigma, rho):
+14 400 cells in seconds, where SciPy would need about an hour.
+:::
+
+## The shape of the curve {.smaller}
+
+- The big win was **not** "use C++". It was **moving the boundary** out of the
+  inner loop — steps 2, 3 and 5.
+- Every step was **runnable**. You never left a working program to go and
+  rebuild bindings.
+- You stop whenever it is fast enough. **The next step is always available.**
+
+. . .
+
+> Move only the hot code into C++. Measure. Repeat.
+
+# Conclusion {background-color="#1b2838"}
+
+## Takeaways
+
+- **C++ libraries can be used directly from Python** — no wrapper code, no
+  build step, no generated files.
+- **Templates are first-class.** Instantiation happens when Python asks,
+  which is the only time anyone knows the types.
+- **Performance is incremental.** Move the hot code, measure, repeat.
+- **It goes both ways** — inheritance, callbacks, exceptions, Numba, the GIL.
+
+## Where the project is {.smaller}
+
+- **cppjit** — successor to cppyy, on **upstream LLVM** rather than a Cling fork.
+  Alpha: on PyPI, API still moving.
+- **CppInterOp** — the reflection and JIT layer; also used by **xeus-cpp**,
+  **jank**, **CppInterOp.jl**.
+- **Works today:** functions, overloads, classes, templates, inheritance both
+  ways, exceptions, the GIL, Numba, CUDA.
+- **Rough edges:** error messages, startup cost, constructing C++ objects
+  inside `@njit`, the browser build.
+
+**Contributions and bug reports are very welcome.**
+
+## Get involved {.smaller}
+
+- cppjit — <https://github.com/compiler-research/cppjit> · <https://pypi.org/project/cppjit/>
+- CppInterOp — <https://github.com/compiler-research/CppInterOp> · <https://cppinterop.readthedocs.io>
+- cppyy — <https://github.com/wlav/cppyy>
+- This talk, live in your browser — **TBD-link**
+- The internals, for compiler people — <https://vipulcariappa.xyz/presentations/>
+
+## Thank you {.center}
+
+**Vipul Cariappa** · FPLaunchpad, IIT Madras
+
+Work by the **Compiler-Research group**, Princeton University & CERN
+
+**Questions?**
