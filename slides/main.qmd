@@ -167,62 +167,26 @@ rk4   = odeint.runge_kutta4[State]()         # ...and construct it
 
 ## Setup: What are we computing?
 
-**The Lorenz system** — three equations, two constants, and one knob $\rho$:
+**The Lorenz system:** three coupled differential equations, a simplified model
+of a fluid heated from below. Two of its constants stay fixed; the one knob we turn
+is $\rho$, how hard we heat it.
 
 $$\dot x = \sigma (y - x),\qquad \dot y = x(\rho - z) - y,\qquad \dot z = xy - \beta z$$
 
-For each $\rho$, estimate the **largest Lyapunov exponent** $\lambda$ — how fast
-two nearby trajectories separate.
+For one setting of the knob we integrate **two trajectories** that start almost
+on top of each other, and watch the gap between them. If it grows, the flow is
+chaotic; if it shrinks, the flow settles down.
 
-- $\lambda > 0$ → they fly apart  ·  $\lambda < 0$ → fixed point  ·  $\lambda \approx 0$ → periodic
+We use Benettin's algorithm to record how far the two trajectories have drifted
+apart and renormalize it after a few steps.
 
-**Benettin's algorithm:** run two trajectories $\delta_0 = 10^{-8}$ apart; every
-few steps measure the separation $d$, add $\ln(d/\delta_0)$ to a running total,
-and pull the second trajectory back to $\delta_0$.
-
-Sweeping $\rho$ maps where each of those happens — **800 integrations**, each
-11 000 steps.
-
-::: {.notes}
-**Pacing: ninety seconds.** This slide exists to justify a number, not to teach
-dynamics. Nobody has to follow the maths to follow the rest of the talk.
-
-**The system.** Lorenz, 1963 -- convection in a layer of fluid heated from
-below, cut down to three numbers: how fast the fluid is overturning, the
-temperature difference between rising and sinking fluid, and how far the
-vertical temperature profile has bent away from a straight line. Say *state*,
-not *particle*: x, y, z are not a position in a room, and the butterfly picture
-in step 4 is the path the system's state traces out.
-
-**The parameters.** Sigma = 10 (the fluid) and beta = 8/3 (the geometry) stay
-fixed all talk. Rho -- how hard we heat it -- is the knob, and the sweep is 800
-settings of that knob. If asked: Prandtl number, Rayleigh number relative to
-critical, and the aspect ratio of the cells; 10 and 8/3 are Lorenz's own.
-
-**Lambda, in one sentence.** Start two flows almost on top of each other and
-see whether the gap grows or shrinks. Lambda is the exponential rate at which
-it grows. I am avoiding the word *chaos* on the slide, but that is what a
-positive lambda means -- use the word out loud if the room is comfortable with
-it, and expect it anyway on the notebook's axis labels and the red/blue map at
-the end, where red is positive.
-
-**The one subtle line is the pull-back.** Without it the two trajectories
-separate until they are simply somewhere else on the attractor, the distance
-saturates, and the average means nothing. Keep the direction, reset the length
-to delta-nought, carry on. Ten seconds, then move.
-
-**Land the cost, because that is the point of the slide.** Each rho is about
-21 000 steps -- a thousand to settle, then ten thousand for each of the two
-trajectories -- and RK4 evaluates those three equations four times per step.
-That is roughly 84 000 evaluations for one rho, and we want 800 of them: about
-**67 million**, every one of them driven from a Python for-loop. That number is
-why the rest of the talk exists.
-:::
+Then we turn the knob and do it again. The demo sweeps **twelve settings of
+$\rho$, 21 000 time steps each.**
 
 ## The two Boost.Odeint pieces we will use {.smaller}
 
 The fourth-order Runge--Kutta method (RK4) is a numerical solver for
-first-order initial value problems $\frac{dy}{dx} = f(x, y)$, $y(x_0) = y_0$,
+first-order initial value problems given by $\frac{dy}{dx} = f(x, y)$, $y(x_0) = y_0$,
 advancing by step size $h$ using a weighted average of four slope evaluations.
 
 :::: {.columns}
@@ -266,39 +230,14 @@ def integrate_n_steps(step, f, x, t, h, n):
 :::
 ::::
 
-**Neither one knows what `x` is** — three numbers, a million oscillators, an
-Eigen vector, something on a GPU. That is exactly why both are templates.
-
-::: {.notes}
-Keep this quick — a minute, no more. The audience needs only two ideas.
-
-**One.** An ODE does not hand you the trajectory, it hands you the slope at a
-point. To get the trajectory you step: look at the slope, move a little, look
-again. RK4 is the standard way to do that — it samples the slope four times
-inside one step (once at the start, twice in the middle, once at the end) and
-takes a weighted average, which is why it is *fourth-order* accurate rather
-than the one-sample Euler method you may have met. The weights `1, 2, 2, 1`
-over 6 are the whole method. This is the same arithmetic SciPy runs inside
-`RK45` in step 0, and the same arithmetic I hand-write in Numba in step 9 —
-there is nothing clever hidden in C++ here.
-
-**Two.** The division of labour. The *stepper* is one step. The *driver* is the
-loop. That split is what the whole demo turns on: in step 1 Python owns the
-loop and calls `do_step`, so we pay a boundary crossing every step; in step 3
-we hand the loop to `integrate_n_steps` and pay once per `renorm` steps
-instead. Same maths, a hundredth of the crossings.
-
-**Then land the point.** Look at the pseudocode: `f` is called, `x` is added and
-scaled, and nothing anywhere asks what `x` *is*. In Python that is duck typing
-and it is free. In C++ it is a template — and a template is not code until
-somebody picks the types. Which is where we came in.
-:::
+The input `x` can be anything, single number, a vector or any other object.
+That is exactly why both are templates.
 
 ## The plan {.smaller}
 
 | Step | What changes | C++ feature on show |
 |---|---|---|
-| 0 | SciPy's `RK45` stepper | — |
+| 0 | plain NumPy RK4 — the baseline | — |
 | 1 | Odeint's RK4 stepper, Python RHS | `include`, class templates, Python callable → C++ |
 | 2 | right-hand side in C++ | `cppdef`, C++ classes from Python |
 | 3 | Odeint drives the inner loop | function templates, argument deduction |
@@ -307,28 +246,39 @@ somebody picks the types. Which is where we came in.
 
 **Benchmark at every step.** The point is the *shape* of the curve, not one number.
 
-## 0: SciPy {.smaller}
+## 0: NumPy
 
 ```python
-def lyapunov_scipy(rho, ...):
-    sys = make_rhs_scipy(rho)                 # a NumPy closure
-    x = np.array([1.0, 1.0, 1.0])
+def rk4_step(f, x, t, h):
+  ...
+
+def lyapunov_numpy(rho, ...):
+    sys = make_rhs_numpy(rho)     # function f
+    x = np.array([1.0, 1.0, 1.0]) # initial state
+    t = 0.0
     for _ in range(transient):
-        rk45_step(sys, x, t, dt)              # SciPy RK45, one step
-    ...
+        rk4_step(sys, x, t, dt)   # settle onto the attractor
+    y = np.array([x[0] + d0, x[1], x[2]])  # a twin, d0 away
+    total = 0.0
+    for _ in range(steps // renorm):
+        for _ in range(renorm):
+            rk4_step(sys, x, t, dt)  # advance both
+            rk4_step(sys, y, t, dt)  # trajectories
+        total += math.log(renormalise_np(x, y, d0) / d0) # renormalize
+    return total / (steps * dt)   # average growth rate = lambda
 ```
 
-How you would write it today. SciPy's `RK45` plus NumPy arrays.
-
-. . .
-
-**This is the baseline.** Everything from here is measured against it.
+**This is our baseline.** Everything is measured against it.
 
 ::: {.notes}
-Switch to the notebook. Run step 0, read the timing out loud, leave it on screen.
+Say this out loud, it pre-empts the fairness question: the benchmark never
+compares two different integrators. Step 0 is classical RK4 in NumPy; Odeint's
+runge_kutta4 computes exactly the same four stages. All five rows agree on
+lambda to three digits. What is being measured is the interpreter and NumPy's
+per-call overhead on a three-element array, nothing else.
 :::
 
-## 1: Odeint's stepper, our right-hand side {.smaller}
+## 1: Odeint's RK4
 
 ```python
 cppjit.include("boost/numeric/odeint.hpp")
@@ -339,7 +289,6 @@ def rhs(x: const[ref[State]], dxdt: ref[State], t: float) -> None:
     dxdt[0] = SIGMA * (x[1] - x[0])
     ...
 
-rk4.do_step.__release_gil__ = True        # let other threads run
 rk4.do_step(rhs, x, t, dt)                # Odeint calls Python back
 ```
 
@@ -347,26 +296,49 @@ rk4.do_step(rhs, x, t, dt)                # Odeint calls Python back
   just as you would write them in C++.
 - cppjit compiles a C function pointer that calls into Python.
 
-## 1: A warning, not a win {.smaller}
+## 1: Not a win {.smaller}
 
-**Faster than SciPy. Nowhere near C++ speed.**
+**No faster than NumPy. Nowhere near C++ speed.**
 
-Every step crosses the language boundary **five times**:
+Every step crosses the language boundary multiple times:
 
 ::: {.big-diagram}
 ```{mermaid}
 flowchart LR
-  PY["Python loop"] -->|do_step| CPP["Odeint RK4"]
-  CPP -->|rhs ×4| PY
+  PY["Python loop"] -->|rk4.do_step| CPP["Odeint RK4"]
+  CPP -->|rhs| PY
 ```
 :::
 
-. . .
+Profile your code and move the bottleneck to C/C++.
 
-Swapping in a C++ library is not enough on its own. **Where the boundary sits
-is the whole story** — that is what the next two steps are about.
+Reduce the language boundary crossings as much as possible.
 
-## What we are integrating {.smaller}
+Lets rewrite `rhs` in C/C++.
+
+## 2: The right-hand side in C++
+
+```python
+cppjit.cppdef(r'''
+struct Lorenz {
+    double sigma, rho, beta;
+    void operator()(const std::array<double,3>& x,
+                    std::array<double,3>& dxdt, double) const {
+        dxdt[0] = sigma * (x[1] - x[0]);
+        ...
+    }
+};
+''')
+
+rk4.do_step.__release_gil__ = True         # let other threads run
+gbl.Lorenz.__release_gil__ = True
+rk4.do_step(gbl.Lorenz(SIGMA, rho, BETA), x, t, dt)
+```
+
+- `cppdef` compiles C++ from a string; the class is a Python type immediately.
+- Odeint now gets a real functor. Four crossings gone.
+
+## What we are integrating
 
 :::: {.columns}
 ::: {.column width="52%"}
@@ -389,7 +361,7 @@ path, drawn faster.
 
 ::: {.notes}
 The pretty slide -- let it breathe for a few seconds, it is the only picture
-until the sweep.
+until the speed-up chart at the end.
 
 The point to make: from here on nothing about the *answer* changes. Every step
 in this talk computes the same trajectories to the same precision; the only
@@ -400,28 +372,7 @@ Also worth saying once: this is the state of the whole fluid layer tracing a
 path, not a particle flying around a room.
 :::
 
-## 2: The right-hand side in C++ {.smaller}
-
-```python
-cppjit.cppdef(r'''
-struct Lorenz {
-    double sigma, rho, beta;
-    void operator()(const std::array<double,3>& x,
-                    std::array<double,3>& dxdt, double) const {
-        dxdt[0] = sigma * (x[1] - x[0]);
-        ...
-    }
-};
-''')
-
-gbl.Lorenz.__release_gil__ = True          # let other threads run
-rk4.do_step(gbl.Lorenz(SIGMA, rho, BETA), x, t, dt)
-```
-
-- `cppdef` compiles C++ from a string; the class is a Python type immediately.
-- Odeint now gets a **real functor it can inline**. Four crossings gone.
-
-## 3: Odeint runs the inner loop {.smaller}
+## 3: Move the inner loop to Odeint
 
 ```python
 odeint.integrate_n_steps(rk4, sys, x, 0.0, dt, renorm)
@@ -431,70 +382,42 @@ odeint.integrate_n_steps(rk4, sys, x, 0.0, dt, renorm)
   arguments *from the Python objects you passed*, instantiates it, calls it.
 - One crossing now covers `renorm` steps instead of one.
 
-. . .
-
 No `integrate_n_steps<runge_kutta4<array<double,3>>, Lorenz, ...>` written
-anywhere. **This is the instantiation a binding generator could not have guessed.**
+anywhere. Such instantiations cannot be supported by any static binding generators.
 
-## 4: Numba {.smaller}
+## 4: Numba
 
 ```python
+import cppjit.numba_ext
+
 @numba.njit(nogil=True)
 def lyapunov_step4(rho, dt, transient, steps, renorm, d0):
-    rk4 = RK4()                        # built here, inside compiled code
-    sys = gbl.Lorenz(SIGMA, rho, BETA)
-    x = State((1.0, 1.0, 1.0))
-    t = 0.0
-    for _ in range(transient):
-        rk4.do_step(sys, x, t, dt)     # a C++ call, from compiled code
+    rk4 = RK4(); sys = gbl.Lorenz(SIGMA, rho, BETA); x = State((1.0, 1.0, 1.0))
+    ...
+        rk4.do_step(sys, x, t, dt)     # a C++ call, from Numba compiled code
     ...
 ```
 
-**This is the step-2 loop** — same `rk4`, same `Lorenz`, same `std::array`
-state, all 21 000 `do_step` calls per $\rho$ still there. What changed is who
-runs the loop, and that **the C++ objects are built inside it**.
-
-. . .
+- This is the same code from step 2, with the addition of the `@numba.njit` decorator.
+- The decorator lets Numba compile the Python code to direct machine, eliminating the Python interpreter completely.
+- `cppjit.numba_ext` tells Numba how to properly compile the calls to C/C++, by performs function resolution and exposing the function ABI.
 
 **16.9 ms → 0.36 ms**, and nothing is left in Python.
 
-::: {.notes}
-This is the slide to spend time on.
-
-The code is step 2 from earlier -- Python driving do_step once per step, 16.9
-ms per rho, the arrangement I called too chatty. One decorator later it is 0.36
-ms: forty-five times faster, still making 21 000 calls into Odeint per rho.
-
-So the crossings were never the problem. The Python interpreter running the
-loop around them was.
-
-Point at the three constructor lines. Until a few days ago you could not build
-a C++ object inside nopython mode at all -- the objects had to be made in
-Python and passed in. Two bugs behind that: the class and its instances shared
-one Numba type, so for a functor like Lorenz the call resolved to operator()
-instead of the constructor; and a C++ constructor has no address for compiled
-code to call, so it is lowered through a generated placement-new thunk.
-
-Note State takes a tuple, not a list. A list inside njit is a Numba heap
-container with no C++ meaning and no length known at compile time.
-:::
-
-## About that last column {.smaller}
+## About that last column
 
 Every step was timed twice: one thread, then 24.
 
 | | serial | 24 threads | |
 |---|---:|---:|---:|
-| 0: SciPy | 7 830 ms | 10 978 ms | 0.7× |
-| 2: C++ right-hand side | 203 ms | 569 ms | 0.4× |
-| 3: Odeint inner loop | 44 ms | 91 ms | 0.5× |
-| **4: `@njit`** | 4.3 ms | **1.8 ms** | **2.4×** |
+| 0: NumPy RK4 | 1 776 ms | 1 716 ms | 1.0× |
+| 2: C++ right-hand side | 197 ms | 566 ms | 0.3× |
+| 3: Odeint inner loop | 44 ms | 71 ms | 0.6× |
+| **4: `@njit`** | 4.4 ms | **1.7 ms** | **2.5×** |
 
 - Steps 0–3 keep the **loop** in Python; the GIL serialises it whatever the C++
   does.
 - Step 4 has no Python in the loop — so `nogil=True` means 24 threads.
-
-. . .
 
 **Each worker builds its own stepper.** `runge_kutta4` keeps scratch space
 *inside the object*: share one and you get a data race, not a speed-up.
@@ -543,20 +466,22 @@ except odeint.no_progress_error as e:
 
 ## The scoreboard {.smaller}
 
-| Step | ms per $\rho$ | vs SciPy | on 24 threads |
+| Step | ms per $\rho$ | vs NumPy | on 24 threads |
 |---|---:|---:|---:|
-| 0: SciPy RK45 | 652.5 | 1× | 0.7× |
-| 1: Odeint stepper + Python RHS | 151.3 | 4× | 0.5× |
-| 2: + C++ right-hand side | 16.9 | 39× | 0.4× |
-| 3: + Odeint inner loop | 3.7 | **178×** | 0.5× |
-| 4: `@njit`, nothing left in Python | 0.36 | **1 803×** | **2.4×** |
+| 0: NumPy RK4 | 148.0 | 1× | 1.0× |
+| 1: Odeint stepper + Python RHS | 149.2 | 1× | 0.6× |
+| 2: + C++ right-hand side | 16.4 | 9× | 0.3× |
+| 3: + Odeint inner loop | 3.6 | **41×** | 0.6× |
+| 4: `@njit`, nothing left in Python | 0.37 | **404×** | **2.5×** |
+
+*Same algorithm in every row.*
 
 **Numbers from one run on 24 cores — read them off the live notebook instead.**
 
 ::: {.notes}
 Show the bar chart from the notebook rather than this table.
 
-Three things to point at. Step 3: 178x without writing a single binding, and
+Three things to point at. Step 3: 41x without writing a single binding, and
 the algorithm is still Python. Step 4 against step 2: the same loop, one
 decorator, forty-five times faster -- the line that says the boundary was never
 the bottleneck. And the last column, which only turns positive on the row where
