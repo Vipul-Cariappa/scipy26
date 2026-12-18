@@ -41,3 +41,16 @@
   padding: 5px 9px;
   box-sizing: content-box;
 }
+
+// Mermaid lays its labels out as HTML inside <foreignObject>. The measuring
+// pass (see mermaid-fix.html) happens outside the slide, so the <p> must get
+// the same metrics in both places -- hence no `.reveal` prefix here. Left to
+// reveal's own paragraph styling, the rendered label is taller than the box
+// mermaid sized for it and the text drifts out of its node.
+foreignObject .nodeLabel p,
+foreignObject .edgeLabel p,
+foreignObject .label p {
+  font: inherit;
+  line-height: normal;
+  margin: 0;
+}
