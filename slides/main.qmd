@@ -181,7 +181,7 @@ We use Benettin's algorithm to record how far the two trajectories have drifted
 apart and renormalize it after a few steps.
 
 Then we turn the knob and do it again. The demo sweeps **twelve settings of
-$\rho$, 21 000 time steps each.**
+$\rho$, 50 000 time steps each.**
 
 ## The two Boost.Odeint pieces we will use {.smaller}
 
@@ -237,14 +237,13 @@ That is exactly why both are templates.
 
 | Step | What changes | C++ feature on show |
 |---|---|---|
-| 0 | plain NumPy RK4 — the baseline | — |
-| 1 | Odeint's RK4 stepper, Python RHS | `include`, class templates, Python callable → C++ |
-| 2 | right-hand side in C++ | `cppdef`, C++ classes from Python |
+| 0 | plain NumPy RK4 — the baseline | |
+| 1 | Odeint's RK4 stepper, Python callback | `include`, class templates, Python callable → C++ |
+| 2 | the callback function in C++ | `cppdef`, C++ classes from Python |
 | 3 | Odeint drives the inner loop | function templates, argument deduction |
 | 4 | Numba | `@njit` calling C++ |
-| — | *feature:* when C++ throws | C++ exceptions → Python `except` |
 
-**Benchmark at every step.** The point is the *shape* of the curve, not one number.
+**Benchmark at every step.**
 
 ## 0: NumPy
 
@@ -274,8 +273,9 @@ def lyapunov_numpy(rho, ...):
 Say this out loud, it pre-empts the fairness question: the benchmark never
 compares two different integrators. Step 0 is classical RK4 in NumPy; Odeint's
 runge_kutta4 computes exactly the same four stages. All five rows agree on
-lambda to three digits. What is being measured is the interpreter and NumPy's
-per-call overhead on a three-element array, nothing else.
+lambda to two digits -- -0.598 at rho = 10, about +0.90 at rho = 28. What is
+being measured is the interpreter and NumPy's per-call overhead on a
+three-element array, nothing else.
 :::
 
 ## 1: Odeint's RK4
@@ -306,17 +306,15 @@ Every step crosses the language boundary multiple times:
 ```{mermaid}
 flowchart LR
   PY["Python loop"] -->|rk4.do_step| CPP["Odeint RK4"]
-  CPP -->|rhs| PY
+  CPP -->|callback| PY
 ```
 :::
 
-Profile your code and move the bottleneck to C/C++.
+- Profile your code and move the bottleneck to C/C++.
+- Reduce the language boundary crossings as much as possible.
+- Lets rewrite the callback in C/C++.
 
-Reduce the language boundary crossings as much as possible.
-
-Lets rewrite `rhs` in C/C++.
-
-## 2: The right-hand side in C++
+## 2: The callback function in C++
 
 ```python
 cppjit.cppdef(r'''
@@ -330,13 +328,12 @@ struct Lorenz {
 };
 ''')
 
-rk4.do_step.__release_gil__ = True         # let other threads run
-gbl.Lorenz.__release_gil__ = True
 rk4.do_step(gbl.Lorenz(SIGMA, rho, BETA), x, t, dt)
 ```
 
 - `cppdef` compiles C++ from a string; the class is a Python type immediately.
 - Odeint now gets a real functor. Four crossings gone.
+- One left, and the Python loop still pays it 101 000 times per $\rho$.
 
 ## What we are integrating
 
@@ -352,7 +349,7 @@ for _ in range(4000):
     trajectory.append((x[0], x[1], x[2]))
 ```
 
-The Odeint stepper, our Python right-hand side, 4 000 steps at $\rho = 28$.
+The Odeint stepper, our Python callback, 4 000 steps at $\rho = 28$.
 
 **Steps 0 and 1 both trace exactly this.** Everything that follows is the same
 path, drawn faster.
@@ -375,12 +372,16 @@ path, not a particle flying around a room.
 ## 3: Move the inner loop to Odeint
 
 ```python
+odeint.integrate_n_steps.__release_gil__ = True   # let other threads run
+
 odeint.integrate_n_steps(rk4, sys, x, 0.0, dt, renorm)
 ```
 
 - `integrate_n_steps` is a **function template**. cppjit deduces the template
   arguments *from the Python objects you passed*, instantiates it, calls it.
-- One crossing now covers `renorm` steps instead of one.
+- One crossing now covers `renorm` steps instead of one — **201 per $\rho$
+  instead of 101 000**.
+- Big enough, at last, to be worth releasing the GIL around.
 
 No `integrate_n_steps<runge_kutta4<array<double,3>>, Lorenz, ...>` written
 anywhere. Such instantiations cannot be supported by any static binding generators.
@@ -402,48 +403,25 @@ def lyapunov_step4(rho, dt, transient, steps, renorm, d0):
 - The decorator lets Numba compile the Python code to direct machine, eliminating the Python interpreter completely.
 - `cppjit.numba_ext` tells Numba how to properly compile the calls to C/C++, by performs function resolution and exposing the function ABI.
 
-**16.9 ms → 0.36 ms**, and nothing is left in Python.
+<!--
+**66.3 ms → 1.41 ms** per $\rho$, and nothing is left in Python.
+-->
 
-## About that last column
+## Benchmark Results {.smaller}
 
-Every step was timed twice: one thread, then 24.
+Every step was timed in single and multi threaded execution.
 
-| | serial | 24 threads | |
-|---|---:|---:|---:|
-| 0: NumPy RK4 | 1 776 ms | 1 716 ms | 1.0× |
-| 2: C++ right-hand side | 197 ms | 566 ms | 0.3× |
-| 3: Odeint inner loop | 44 ms | 71 ms | 0.6× |
-| **4: `@njit`** | 4.4 ms | **1.7 ms** | **2.5×** |
+| | 1 thread | 24 threads |
+|---|---:|---:|
+| 0: NumPy RK4 | 8 542 ms (1×) | 8 760 ms (1.0×) |
+| 2: C++ callback function | 796 ms (11×) | 836 ms (1.0×) |
+| 3: Odeint inner loop | 34.5 ms (**248×**) | 24.6 ms (**1.4×**) |
+| **4: `@njit`** | 17.0 ms (**504×**) | **5.4 ms** (**3.1×**) |
 
-- Steps 0–3 keep the **loop** in Python; the GIL serialises it whatever the C++
-  does.
-- Step 4 has no Python in the loop — so `nogil=True` means 24 threads.
+- Reduce language boundary crossing by compiling as much as possible. Avoid loops that are written in Python.
+- Threads benefit only when interaction with the interpreter is low. Otherwise the cost of acquiring and release GIL degrades performance.
 
-**Each worker builds its own stepper.** `runge_kutta4` keeps scratch space
-*inside the object*: share one and you get a data race, not a speed-up.
-
-::: {.notes}
-Two things to say, and the second is the one people remember.
-
-First: for steps 0 to 3 the loop is Python, so the GIL serialises it. That is
-Amdahl, not a cppjit limitation -- in the step-3 arrangement only about an
-eighth of the wall time is even inside C++.
-
-Second, the war story. The original version of this notebook shared one
-module-level stepper across all the threads. With the GIL held that is merely
-slow; with nogil it was sixteen times SLOWER than serial, and -- this is the
-part that matters -- every threaded result came back NaN. Boost's
-runge_kutta4 holds about 250 bytes of scratch inside the object, so 24 threads
-were read-modify-writing the same two cache lines, racing. Constructing the
-stepper inside the kernel fixed both the speed and the correctness.
-
-It is the oldest rule in threading, in a new place: a stateful object, one per
-worker. Releasing the GIL does not create that hazard, it just removes the
-accident that was hiding it.
-
-If asked why only 2.4x: twelve rho values of a third of a millisecond each
-cannot keep 24 threads busy. With a longer batch the same code gives about 4x.
-:::
+> Move only the hot code into C++. **Measure.** Repeat.
 
 ## Feature: C++ exceptions {.smaller}
 
@@ -459,54 +437,36 @@ except odeint.no_progress_error as e:
 - The exception arrives as an exception of **the same C++ type** —
   here `boost::wrapexcept<no_progress_error>`.
 - `except` works against the class **or any of its bases** —
-  `gbl.std.invalid_argument`, then `gbl.std.exception`.
+  `odeint.odeint_error`, `gbl.std.runtime_error`, then `gbl.std.exception`.
 
 **No error codes, no wrapper hierarchy to maintain.** C++ that you write with
 `cppdef` throws into Python the same way.
 
-## The scoreboard {.smaller}
+## Feature: inheriting from C++ in Python {.smaller}
 
-| Step | ms per $\rho$ | vs NumPy | on 24 threads |
-|---|---:|---:|---:|
-| 0: NumPy RK4 | 148.0 | 1× | 1.0× |
-| 1: Odeint stepper + Python RHS | 149.2 | 1× | 0.6× |
-| 2: + C++ right-hand side | 16.4 | 9× | 0.3× |
-| 3: + Odeint inner loop | 3.6 | **41×** | 0.6× |
-| 4: `@njit`, nothing left in Python | 0.37 | **404×** | **2.5×** |
+```python
+cppjit.cppdef(r'''
+struct Observer {
+    virtual void observe(const std::array<double,3>& x, double t) {}
+};
+void integrate_watched(const Lorenz& sys, Observer& obs, double dt, int n) {
+    ...  for (int i = 0; i < n; ++i) { rk4.do_step(sys, x, i*dt, dt);
+                                       obs.observe(x, (i+1)*dt); }
+}
+''')
 
-*Same algorithm in every row.*
+class LobeCounter(gbl.Observer):          # Python class, C++ base
+    def observe(self, x, t):              # C++ calls this, through the vtable
+        self.trajectory.append((x[0], x[1], x[2]))
 
-**Numbers from one run on 24 cores — read them off the live notebook instead.**
+watcher = LobeCounter()
+gbl.integrate_watched(gbl.Lorenz(SIGMA, 28.0, BETA), watcher, DT, 5000)
+```
 
-::: {.notes}
-Show the bar chart from the notebook rather than this table.
-
-Three things to point at. Step 3: 41x without writing a single binding, and
-the algorithm is still Python. Step 4 against step 2: the same loop, one
-decorator, forty-five times faster -- the line that says the boundary was never
-the bottleneck. And the last column, which only turns positive on the row where
-no Python is left in the loop.
-:::
-
-## The shape of the curve {.smaller}
-
-- The big win was **not** "use C++". It was **moving the boundary** out of the
-  inner loop — steps 2 and 3, for 178× with the algorithm still in Python.
-- Small calls are only expensive **from the interpreter**. Step 2's 21 000
-  crossings per $\rho$ cost 16.9 ms from Python and 0.36 ms from `@njit`.
-- Every step was **runnable**. You never left a working program to go and
-  rebuild bindings.
-
-. . .
-
-> Move only the hot code into C++. **Measure.** Repeat.
-
-::: {.notes}
-If there is time for one sentence of advice, make it this: the thing to
-optimise is not "how much C++", it is "how big is each call". Steps 2, 3 and 4
-are all the same move -- hand C++ more work per crossing, or take the
-interpreter out from between them.
-:::
+- `integrate_watched` is **plain C++** holding an `Observer&`. It knows nothing
+  about Python; the override is found the ordinary way.
+- The whole trajectory is collected **from inside the C++ loop**, into a Python
+  list — two wings at $\rho = 28$, one fixed point at $\rho = 10$.
 
 # Conclusion {background-color="#1b2838"}
 
