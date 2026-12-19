@@ -29,6 +29,7 @@ title-slide-attributes:
 - **cppjit:** Helps you bind to any C/C++ code from Python without having to write any bindings code.
 - **Walk-through:** On using [Boost.Odeint](https://www.boost.org/doc/libs/release/libs/numeric/odeint/) from Python, measuring the performance improvements.
 - TODO: extend
+
 <!--
 - **The usual solution:** Write performance sensitive parts of the software in C/C++ and then using it in Python through bindings. Introducing maintenance overhead.
 -->
