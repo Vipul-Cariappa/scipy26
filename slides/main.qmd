@@ -2,7 +2,7 @@
 title: "cppjit: Accelerating Python using C++"
 subtitle: "Using C++ library from Python without bindings"
 author: ["Vipul Cariappa", "Aaron Jomy"]
-institute: ["FPLaunchpad, IIT Madras", "EP-SFT, CERN"]
+institute: ["FPLaunchpad, IIT Madras", "ROOT project, CERN"]
 date: 2026-12-20
 format:
   revealjs:
@@ -25,11 +25,13 @@ title-slide-attributes:
 ---
 
 ## Outline
-
 - **The problem:** Python is easy to use language, where most of the scientific software is written. But Python does not offer the performance of C/C++.
-- **The usual solution:** Write performance sensitive parts of the software in C/C++ and then using it in Python through bindings. Introducing maintenance overhead.
 - **cppjit:** Helps you bind to any C/C++ code from Python without having to write any bindings code.
 - **Walk-through:** On using [Boost.Odeint](https://www.boost.org/doc/libs/release/libs/numeric/odeint/) from Python, measuring the performance improvements.
+- TODO: extend
+<!--
+- **The usual solution:** Write performance sensitive parts of the software in C/C++ and then using it in Python through bindings. Introducing maintenance overhead.
+-->
 
 ::: {.callout-note appearance="minimal"}
 Slides and a live notebook: **TBD-link**
@@ -155,9 +157,10 @@ rk4   = odeint.runge_kutta4[State]()         # ...and construct it
 **Python → C++**
 
 - Python callables as C++ functors / function pointers
-- Python subclasses of C++ base classes (virtual dispatch back into Python)
+- Python subclasses of C++ base classes
 - Numba `@njit` code
 - `__release_gil__` on any call that does not touch Python
+- Call CUDA functions with cupy array.
 :::
 ::::
 
@@ -181,7 +184,7 @@ We use Benettin's algorithm to record how far the two trajectories have drifted
 apart and renormalize it after a few steps.
 
 Then we turn the knob and do it again. The demo sweeps **twelve settings of
-$\rho$, 50 000 time steps each.**
+$\rho$, 50,000 time steps each.**
 
 ## The two Boost.Odeint pieces we will use {.smaller}
 
@@ -235,7 +238,7 @@ That is exactly why both are templates.
 
 ## The plan {.smaller}
 
-| Step | What changes | C++ feature on show |
+| Step | What changes | cppjit feature on show |
 |---|---|---|
 | 0 | plain NumPy RK4 — the baseline | |
 | 1 | Odeint's RK4 stepper, Python callback | `include`, class templates, Python callable → C++ |
@@ -281,15 +284,18 @@ three-element array, nothing else.
 ## 1: Odeint's RK4
 
 ```python
+import cppjit
+from cppjit import gbl
+
 cppjit.include("boost/numeric/odeint.hpp")
 State = gbl.std.array[gbl.double, 3]
 rk4 = odeint.runge_kutta4[State]()        # class template, instantiated now
 
-def rhs(x: const[ref[State]], dxdt: ref[State], t: float) -> None:
+def f(x: const[ref[State]], dxdt: ref[State], t: float) -> None:
     dxdt[0] = SIGMA * (x[1] - x[0])
     ...
 
-rk4.do_step(rhs, x, t, dt)                # Odeint calls Python back
+rk4.do_step(f, x, t, dt)                # Odeint calls Python back
 ```
 
 - Annotate a Python function with **C++ types** — `const`, `ref`, `pointer`,
@@ -333,7 +339,7 @@ rk4.do_step(gbl.Lorenz(SIGMA, rho, BETA), x, t, dt)
 
 - `cppdef` compiles C++ from a string; the class is a Python type immediately.
 - Odeint now gets a real functor. Four crossings gone.
-- One left, and the Python loop still pays it 101 000 times per $\rho$.
+- One left, and the Python loop still pays it 101,000 times per $\rho$.
 
 ## What we are integrating
 
@@ -455,11 +461,11 @@ void integrate_watched(const Lorenz& sys, Observer& obs, double dt, int n) {
 }
 ''')
 
-class LobeCounter(gbl.Observer):          # Python class, C++ base
+class Counter(gbl.Observer):          # Python class, C++ base
     def observe(self, x, t):              # C++ calls this, through the vtable
         self.trajectory.append((x[0], x[1], x[2]))
 
-watcher = LobeCounter()
+watcher = Counter()
 gbl.integrate_watched(gbl.Lorenz(SIGMA, 28.0, BETA), watcher, DT, 5000)
 ```
 
@@ -506,7 +512,7 @@ gbl.integrate_watched(gbl.Lorenz(SIGMA, 28.0, BETA), watcher, DT, 5000)
 
 **Vipul Cariappa** · FPLaunchpad, IIT Madras.
 
-**Aaron Jomy** · EP-SFT, CERN.
+**Aaron Jomy** · ROOT project, CERN.
 
 Work by the Compiler-Research group, Princeton University & CERN.
 
