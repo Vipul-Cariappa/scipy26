@@ -37,7 +37,7 @@ title-slide-attributes:
 -->
 
 ::: {.callout-note appearance="minimal"}
-Slides and a live notebook: **TBD-link**
+Slides and a live notebook: <http://vipulcariappa.xyz/scipy26/>
 :::
 
 # Motivation {background-color="#1b2838"}
@@ -686,7 +686,7 @@ cpp.gbl.Scene("World1").render(args)
 - cppjit — <https://github.com/compiler-research/cppjit> · <https://pypi.org/project/cppjit/>
 - CppInterOp — <https://github.com/compiler-research/CppInterOp> · <https://cppinterop.readthedocs.io>
 - cppyy — <https://github.com/wlav/cppyy>
-- This talk, live in your browser — **TBD-link**
+- This talk, live in your browser — <http://vipulcariappa.xyz/scipy26/>
 - The internals, for compiler people — <https://vipulcariappa.xyz/presentations/> · <https://yt.cool/EuroLLVM-cppjit>
 
 ## Thank you {.center}
