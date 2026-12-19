@@ -25,10 +25,12 @@ title-slide-attributes:
 ---
 
 ## Outline
+
 - **The problem:** Python is easy to use language, where most of the scientific software is written. But Python does not offer the performance of C/C++.
 - **cppjit:** Helps you bind to any C/C++ code from Python without having to write any bindings code.
 - **Walk-through:** On using [Boost.Odeint](https://www.boost.org/doc/libs/release/libs/numeric/odeint/) from Python, measuring the performance improvements.
-- TODO: extend
+- **Feature overview:** Exception handling, cross-inheritance and GPU programming with CUDA
+- How cppjit is used at **CERN** to support the **ROOT** data analysis framework.
 
 <!--
 - **The usual solution:** Write performance sensitive parts of the software in C/C++ and then using it in Python through bindings. Introducing maintenance overhead.
@@ -161,7 +163,7 @@ rk4   = odeint.runge_kutta4[State]()         # ...and construct it
 - Python subclasses of C++ base classes
 - Numba `@njit` code
 - `__release_gil__` on any call that does not touch Python
-- Call CUDA functions with cupy array.
+- Python arrays and containers to C++ functions/CUDA kernels
 :::
 ::::
 
@@ -430,7 +432,7 @@ Every step was timed in single and multi threaded execution.
 
 > Move only the hot code into C++. **Measure.** Repeat.
 
-## Feature: C++ exceptions {.smaller}
+## Feature: C++ exceptions
 
 ```python
 try:
@@ -691,6 +693,6 @@ cpp.gbl.Scene("World1").render(args)
 
 **Aaron Jomy** · ROOT project, CERN.
 
-Work by the Compiler-Research group, Princeton University & CERN.
+Work by the [compiler-research.org](https://compiler-research.org) group, Princeton University & CERN.
 
 **Questions?**
