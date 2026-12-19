@@ -475,6 +475,182 @@ gbl.integrate_watched(gbl.Lorenz(SIGMA, 28.0, BETA), watcher, DT, 5000)
 - The whole trajectory is collected **from inside the C++ loop**, into a Python
   list — two wings at $\rho = 28$, one fixed point at $\rho = 10$.
 
+## Feature: CUDA support {.smaller}
+
+**Thrust reduction called from Python.** Passing CUDA compiler flags and
+including Thrust and CUB headers, creates a host/device interpreter pair:
+
+:::: {.columns}
+::: {.column width="70%"}
+**CUDA C++**
+
+```cpp
+#include <thrust/transform_reduce.h>
+#include <thrust/execution_policy.h>
+#include <thrust/iterator/counting_iterator.h>
+#include <thrust/functional.h>
+#include <thrust/complex.h>
+
+double thrust_reduce(long N) {
+    static_assert(THRUST_DEVICE_SYSTEM == THRUST_DEVICE_SYSTEM_CUDA);
+    return thrust::transform_reduce(
+        thrust::device,
+        thrust::counting_iterator<long>(0),
+        thrust::counting_iterator<long>(N),
+        [] __device__ (long i) -> double {
+            double u = double(i) * 0.05, mag = exp(-0.5 * 0.04 * u * u);
+            return thrust::norm(thrust::complex<double>(mag * cos(u), -mag * sin(u)));
+        },
+        0.0, thrust::plus<double>{});
+}
+```
+:::
+::: {.column width="30%"}
+**Python**
+
+```{.python code-line-numbers="false"}
+>>> N = 1 << 24
+>>> cppjit.gbl.thrust_reduce(N)
+89.12269254527581
+```
+:::
+::::
+
+## Feature: CUDA kernels {.smaller}
+
+:::: {.columns}
+::: {.column width="52%"}
+**CUDA C++ launched from Python.** `cppdef` compiles `__global__` kernels that
+can be launched in Python with a CUDA-style configuration:
+
+- Launch:\
+  `kernel[grid, block, shmem, stream](args)`
+- Single cold call: new launch config doesn’t require a recompile
+- Kernels can be loaded from existing PTX from other compilers (NVRTC)
+:::
+::: {.column width="48%"}
+```python
+import cupy as cp
+import cppjit.cuda
+
+cppjit.cppdef("""
+namespace ops {
+__global__ void scale(int* a, int n, int f) {
+  int i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < n) a[i] *= f;
+}
+}""")
+
+a = cp.arange(256, dtype=cp.int32)
+k = cppjit.gbl.ops.scale
+k[4, 64](a, 256, 3)      # grid, block
+k[8, 32](a, 256, 2)      # nothing recompiled
+
+# PTX from nvrtc: same launch path
+mod = cppjit.cuda.load_module(ptx)
+k2 = mod.get_kernel("nv_iscale", "int*, int, int")
+k2[4, 64](a, 256, 3)
+```
+:::
+::::
+
+::: {.notes}
+`cppdef` compiles `__global__` kernels and Python launches them with a
+CUDA-style configuration.
+
+One launcher per kernel, so a new launch configuration compiles nothing. PTX
+from nvrtc takes the same launch path.
+
+Warm launch is within about 0.2 µs of cuda.core. Everything GPU from here on is
+on a development branch.
+:::
+
+## Feature: foreign device arrays {.smaller}
+
+:::: {.columns}
+::: {.column width="44%"}
+**Zero-copy kernel arguments.** Device arrays from other libraries (torch
+tensors, CuPy arrays, any `__cuda_array_interface__` exporter) can be passed in
+place as kernel arguments.
+
+- `__cuda_array_interface__` v1 to v3, and DLPack through `view()`
+- Per-launch checks on device memory, dtype, contiguity, masks
+- Read-only buffers bind only to `const` parameters
+- `cppjit.cuda.view()` imports a buffer once, that can be reused across launches
+:::
+::: {.column width="56%"}
+```python
+import cupy as cp, torch
+import cppjit.cuda
+
+t = torch.zeros(64, device="cuda")
+v = cppjit.cuda.view(t)          # no copy
+v.ptr == t.data_ptr()            # True
+v.shape, v.typestr               # (64,), '<f4'
+
+k = cppjit.gbl.ops.fscale        # (float*, int, float)
+k[1, 64](t, 64, 2.0)             # the torch tensor, in place
+k[1, 64](v, 64, 2.0)             # or its view
+
+a = cp.ones(64, dtype=cp.float32)
+k[1, 64](a, 64, 2.0)             # a CuPy array
+k[1, 32](a[::2], 32, 2.0)
+# TypeError: ... is not C-contiguous; CUDA
+#   kernels take dense buffers (copy it first)
+```
+:::
+::::
+
+::: {.notes}
+Kernel arguments take foreign device arrays in place: torch tensors, CuPy
+arrays, any `__cuda_array_interface__` exporter. DLPack-only arrays go through
+`cppjit.cuda.view()`.
+
+Each launch checks device memory, dtype and contiguity. The last lines show the
+error for a strided view.
+
+`cppjit.cuda.view()` imports a buffer once: +0.30 µs per launch over a raw
+pointer, against +0.80 µs for a CuPy array, which rebuilds its interface dict on
+every access.
+:::
+
+## CppJIT {.smaller}
+
+:::: {.columns}
+::: {.column width="55%"}
+Some use cases:
+
+- **Numerics and data science:** Offload performance-critical code from Python
+  to C++.
+- **Template-heavy APIs:** STL, Boost, Eigen, and user templates instantiate
+  lazily at call sites.
+- **Building Domain-Specific Languages:** User-defined *"pythonization"* layer
+  adapts bindings into Pythonic libraries.
+
+CppJIT powers the [ROOT analysis framework](https://root.cern/) used at CERN:
+high-performance C++ libraries for particle physics data processing,
+statistical analysis and visualization automatically available as a Python
+library.
+
+[→ Discover the Higgs boson in a Python notebook](https://jupyterhub.jonasrembser.com)
+:::
+::: {.column width="45%"}
+```{.python code-line-numbers="false"}
+import cppjit as cpp
+
+cpp.load_library("myGameEngineLib.so")
+cpp.include("myGameEngineLib.h")
+cpp.gbl.Scene("World1").render(args)
+```
+
+::: {.code-callouts}
+[class]{style="left: 10ch"} [constructor]{style="left: 18.5ch"} [method]{style="left: 27.5ch"}
+:::
+
+![](images/cppjit-dsl.png){width="100%" fig-alt="C++ libraries such as Kokkos, CUDA C++, libMesh and Ginkgo go through cppjit and come out as a Python DSL"}
+:::
+::::
+
 # Conclusion {background-color="#1b2838"}
 
 ## Takeaways
