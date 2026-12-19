@@ -658,11 +658,12 @@ cpp.gbl.Scene("World1").render(args)
 ## Takeaways
 
 - **C++ libraries can be used directly from Python** — no wrapper code, no
-  build step, no generated files.
-- **Templates are first-class.** Instantiation happens when Python asks,
-  which is the only time anyone knows the types.
-- **Performance is incremental.** Move the hot code, measure, repeat.
-- **It goes both ways** — inheritance, callbacks, exceptions, Numba, the GIL.
+  build steps, no generated files.
+- **Templates are first-class.** Instantiation happens on-demand.
+- **Performance is incremental.** Profile, move the hot code, measure, repeat.
+- **It goes both ways** — inheritance, callbacks & exceptions.
+- **Interoperates** with existing scientific Python libraries, e.g NumPy, CuPy, Numba
+- **Supports what the compiler does** - additional flags (e.g --cuda, --fopenmp), can be configured at startup.
 
 <!--
 ## Where the project is
