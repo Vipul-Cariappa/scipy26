@@ -42,6 +42,13 @@
   box-sizing: content-box;
 }
 
+// A callout sets its text to 0.7 of the slide's, and a `.smaller` slide is
+// already at 0.7, so there the reduction would apply twice. This keeps the link
+// boxes the same size on every slide.
+.reveal .slides section.smaller div.callout {
+  font-size: 1em;
+}
+
 // Labels under the last line of a code block, one per token. `left` is the
 // character column of the token's middle: it is measured in `ch` at the code's
 // own font and size, so a label stays under its token whatever monospace font

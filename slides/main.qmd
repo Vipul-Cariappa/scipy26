@@ -494,6 +494,10 @@ double thrust_reduce(long N) {
 :::
 ::::
 
+::: {.callout-note appearance="minimal"}
+Run the notebook: <https://aaronjomy.netlify.app/demos/04-cppjit-cuda/>
+:::
+
 ## Feature: CUDA kernels {.smaller}
 
 :::: {.columns}
@@ -635,7 +639,7 @@ high-performance C++ libraries for particle physics data processing,
 statistical analysis and visualization automatically available as a Python
 library.
 
-[→ Discover the Higgs boson in a Python notebook](https://jupyterhub.jonasrembser.com)
+[→ Discover the Higgs boson in a Python notebook](https://aaronjomy.netlify.app/demos/05-cppjit-root-particle-physics/)
 :::
 ::: {.column width="45%"}
 ```{.python code-line-numbers="false"}
@@ -687,7 +691,7 @@ cpp.gbl.Scene("World1").render(args)
 - CppInterOp — <https://github.com/compiler-research/CppInterOp> · <https://cppinterop.readthedocs.io>
 - cppyy — <https://github.com/wlav/cppyy>
 - This talk, live in your browser — <http://vipulcariappa.xyz/scipy26/>
-- The internals, for compiler people — <https://vipulcariappa.xyz/presentations/> · <https://yt.cool/EuroLLVM-cppjit>
+- More compiler-focused talks on the internals — <https://aaronjomy.net/talks/> (EuroLLVM26) · <https://vipulcariappa.xyz/presentations/> (LLVM Social) · <https://yt.cool/EuroLLVM-cppjit>
 
 ## Thank you {.center}
 
