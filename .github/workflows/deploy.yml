@@ -35,6 +35,16 @@ jobs:
           environment-file: jupyterlite/build-environment.yml
           cache-environment: true
 
+      - name: Fetch the cppjit wasm bundle
+        shell: bash -el {0}
+        run: |
+          # cppjit is not on emscripten-forge, and building it here is out of
+          # the question: it needs a wasm LLVM, an emsdk and a native LLVM for
+          # tblgen. jupyterlite/build-cppjit-wasm.sh produces the bundle once
+          # and it is published as a release asset; this unpacks it where
+          # jupyter_lite_config.json mounts it from.
+          ./jupyterlite/fetch-cppjit-wasm.sh
+
       - name: Build the JupyterLite site
         shell: bash -el {0}
         working-directory: jupyterlite

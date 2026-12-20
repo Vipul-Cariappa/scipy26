@@ -10,12 +10,14 @@
 # Python is pinned to 3.13 because that is what the emscripten-forge builds of
 # xeus-python, numba and llvmlite target.
 #
-# >>> ADDING cppjit <<<
-# cppjit is not on emscripten-forge yet, so the cppjit cells of the talk will
-# fail in the browser. Once a cppjit package for emscripten-wasm32 exists,
-# adding it is a one-line change: add `- cppjit` to the "Talk dependencies"
-# list below (plus the channel that hosts it under `channels:` if it is not
-# emscripten-forge). Nothing else in this directory needs to change.
+# >>> cppjit <<<
+# cppjit is not on emscripten-forge, so it does not come from here. It is built
+# from source by `build-cppjit-wasm.sh`, published as a release asset, and
+# mounted into the kernel's filesystem by the `XeusAddon.mounts` entries in
+# `jupyter_lite_config.json`; `fetch-cppjit-wasm.sh` puts the bundle in place
+# before the site build. If a cppjit package for emscripten-wasm32 ever lands
+# on a channel, adding `- cppjit` to "Talk dependencies" below replaces all of
+# that -- drop the mounts and the two scripts at the same time.
 name: xeus-python-wasm
 
 channels:

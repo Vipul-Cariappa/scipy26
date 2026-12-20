@@ -1,5 +1,11 @@
 {
   "XeusAddon": {
-    "empack_config": "empack_config.yaml"
+    "empack_config": "empack_config.yaml",
+    "mounts": [
+      "cppjit-wasm/site-packages/cppjit:/lib/python3.13/site-packages/cppjit",
+      "cppjit-wasm/sysroot/include:/wasm-sysroot/include",
+      "cppjit-wasm/include/python3.13:/include/python3.13",
+      "cppjit-wasm/usr-include:/usr/include"
+    ]
   }
 }

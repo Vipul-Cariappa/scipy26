@@ -17,3 +17,8 @@ CLAUDE.md
 /slides/main.html
 /slides/main_files/
 /slides/.quarto/
+
+# cppjit built for the browser: the build tree and the bundle the site mounts
+# (see jupyterlite/build-cppjit-wasm.sh and jupyterlite/fetch-cppjit-wasm.sh)
+/wasm-build/
+/jupyterlite/cppjit-wasm
