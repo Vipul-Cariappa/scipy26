@@ -21,7 +21,7 @@ DEST=${DEST:-$REPO_ROOT/jupyterlite/cppjit-wasm}
 BUNDLE_TAG=${CPPJIT_WASM_BUNDLE_TAG:-cppjit-wasm-v1}
 BUNDLE_URL=${CPPJIT_WASM_BUNDLE_URL:-https://github.com/Vipul-Cariappa/scipy26/releases/download/$BUNDLE_TAG/cppjit-wasm-bundle.tar.gz}
 # sha256 of the published tarball; empty disables the check.
-BUNDLE_SHA256=${CPPJIT_WASM_BUNDLE_SHA256:-c6eb280f0e52644b42dd05292678c1d54cc39f4973e575bcbc3cc5225ce99529}
+BUNDLE_SHA256=${CPPJIT_WASM_BUNDLE_SHA256:-5dd43d0ea49fbbb6bff58a5982748ed51ef284a098a5592c3f757bb7474cd006}
 
 if [ -d "$DEST/site-packages/cppjit" ] && [ -d "$DEST/sysroot" ] && [ -z "${FORCE:-}" ]; then
     echo "cppjit wasm bundle already present at $DEST"
